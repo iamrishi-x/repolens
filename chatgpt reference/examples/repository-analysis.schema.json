@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "project": {
+    "id": "string",
+    "name": "string",
+    "root_path": "string",
+    "analysis_status": "completed|partial|failed|not_started",
+    "analyzed_at": "ISO-8601"
+  },
+  "summary": {
+    "file_count": "integer",
+    "directory_count": "integer",
+    "languages": [
+      {
+        "name": "string",
+        "file_count": "integer"
+      }
+    ],
+    "frameworks": [
+      {
+        "name": "string",
+        "evidence": [
+          "relative/path"
+        ]
+      }
+    ],
+    "module_count": "integer",
+    "endpoint_count": "integer",
+    "relationship_count": "integer"
+  },
+  "entities": [
+    {
+      "id": "string",
+      "type": "project|module|file|class|method|endpoint|database|external_service",
+      "name": "string",
+      "path": "relative/path or null",
+      "line_start": "integer or null",
+      "line_end": "integer or null",
+      "confidence": "confirmed|inferred|unknown",
+      "evidence": [
+        "string"
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "source_id": "string",
+      "target_id": "string",
+      "type": "contains|calls|imports|depends_on|exposes|reads_from|writes_to|implements",
+      "confidence": "confirmed|inferred|unknown",
+      "evidence": [
+        "string"
+      ]
+    }
+  ],
+  "warnings": [
+    "string"
+  ]
+}
