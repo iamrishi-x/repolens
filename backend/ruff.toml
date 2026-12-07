@@ -1,0 +1,11 @@
+line-length = 140
+target-version = "py311"
+extend-exclude = ["tests/fixtures"]
+
+[lint]
+select = ["E", "F", "W", "B", "S"]
+# E701/E702: compact one-line statements are used deliberately in small scorers; S101: asserts in tests
+ignore = ["E701", "E702", "E731", "S101"]
+
+[lint.per-file-ignores]
+"app/ai/prompt_templates.py" = ["E501"]  # prompt prose reads better unwrapped

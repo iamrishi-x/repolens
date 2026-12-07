@@ -1,4 +1,5 @@
 """Claude Fable 5.2 adapter, built on the official Anthropic Python SDK (verified contract, no guessed endpoints)."""
+
 from __future__ import annotations
 
 import anthropic
@@ -16,8 +17,10 @@ class FableProvider(BaseProvider):
 
     def _client(self) -> anthropic.Anthropic:
         if not self.api_key:
-            raise ProviderError("not_configured", "No API key: set FABLE_API_KEY (or ANTHROPIC_API_KEY) for the backend, "
-                                                  "or enter a session key in Settings → AI Provider.")
+            raise ProviderError(
+                "not_configured",
+                "No API key: set FABLE_API_KEY (or ANTHROPIC_API_KEY) for the backend, or enter a session key in Settings → AI Provider.",
+            )
         # The SDK retries connection errors, 408/409/429 and 5xx with bounded exponential backoff (max_retries),
         # and never retries authentication or invalid-request errors.
         return anthropic.Anthropic(api_key=self.api_key, base_url=self.base_url or None, timeout=self.timeout, max_retries=2)
@@ -28,7 +31,7 @@ class FableProvider(BaseProvider):
         except ProviderError:
             raise
         except Exception as e:  # noqa: BLE001 - mapped to typed errors below
-            raise map_error(e)
+            raise map_error(e) from e
         return {"ok": True, "status": "connected", "model": info.id, "display_name": getattr(info, "display_name", info.id)}
 
     def generate(self, system: str, messages: list[dict], max_tokens: int = 64000, effort: str | None = None) -> Generation:
@@ -46,7 +49,7 @@ class FableProvider(BaseProvider):
             ) as stream:
                 message = stream.get_final_message()
         except Exception as e:  # noqa: BLE001
-            raise map_error(e)
+            raise map_error(e) from e
         if message.stop_reason == "refusal":
             raise ProviderError("refused", "The model declined this request. Try rephrasing, or use the mock provider.")
         text = "".join(block.text for block in message.content if block.type == "text")

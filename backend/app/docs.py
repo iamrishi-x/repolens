@@ -4,6 +4,7 @@ Docs are written to OUTPUT_DIR/<project id>/ (never into the scanned repository)
 built from the scan; when a real provider is active the prose sections come from the model, and RepoLens
 always adds the evidence tables and diagrams itself.
 """
+
 from __future__ import annotations
 
 import io
@@ -28,9 +29,16 @@ DOCS = {  # document -> AI sections it uses
     "DEPENDENCIES.md": [],
     "CONTRIBUTING.md": [],
 }
-DOC_TITLES = {"README.md": "README", "ARCHITECTURE.md": "Architecture Guide", "INSTALLATION.md": "Installation Guide",
-              "API_REFERENCE.md": "API Reference", "DEVELOPMENT_GUIDE.md": "Development Guide", "MODULES.md": "Module Documentation",
-              "DEPENDENCIES.md": "Dependencies", "CONTRIBUTING.md": "Contributing"}
+DOC_TITLES = {
+    "README.md": "README",
+    "ARCHITECTURE.md": "Architecture Guide",
+    "INSTALLATION.md": "Installation Guide",
+    "API_REFERENCE.md": "API Reference",
+    "DEVELOPMENT_GUIDE.md": "Development Guide",
+    "MODULES.md": "Module Documentation",
+    "DEPENDENCIES.md": "Dependencies",
+    "CONTRIBUTING.md": "Contributing",
+}
 DIAGRAMS = {"diagrams/architecture.mmd", "diagrams/layers.mmd"}
 
 
@@ -38,7 +46,12 @@ class DocError(ValueError):
     pass
 
 
+class DocMissing(DocError):
+    """A valid document that has not been generated yet (HTTP 404)."""
+
+
 # ---- storage -----------------------------------------------------------------------------------
+
 
 def out_dir(pid: str) -> Path:
     if not re.fullmatch(r"[0-9a-f]{12}", pid):
@@ -68,15 +81,18 @@ def write_file(pid: str, name: str, content: str) -> None:
 def list_docs(pid: str) -> dict:
     meta = read_meta(pid)
     base = out_dir(pid)
-    docs = [{"name": n, "title": DOC_TITLES.get(n, n), "exists": (base / n).is_file(),
-             "edited_at": (meta or {}).get("edited", {}).get(n)} for n in [*DOCS, *sorted(DIAGRAMS)] if n in DOCS or (base / n).is_file()]
+    docs = [
+        {"name": n, "title": DOC_TITLES.get(n, n), "exists": (base / n).is_file(), "edited_at": (meta or {}).get("edited", {}).get(n)}
+        for n in [*DOCS, *sorted(DIAGRAMS)]
+        if n in DOCS or (base / n).is_file()
+    ]
     return {"meta": meta, "documents": docs, "output_dir": str(base)}
 
 
 def get_doc(pid: str, name: str) -> str:
     path = out_dir(pid) / check_name(name)
     if not path.is_file():
-        raise DocError("Not generated yet. Generate documentation first.")
+        raise DocMissing("Not generated yet. Generate documentation first.")
     return path.read_text(encoding="utf-8")
 
 
@@ -109,14 +125,23 @@ def now() -> str:
 
 # ---- generation --------------------------------------------------------------------------------
 
+
 def generate_all(pid: str, project: dict, provider) -> dict:
     sections, model, warning, missing = sections_for(project, provider, SECTION_KEYS)
     files = assemble(project, sections, provider.label)
     for name, content in files.items():
         write_file(pid, name, content)
-    meta = {"provider": provider.name, "model": model, "label": provider.label, "generated_at": now(),
-            "analysis_at": project.get("analyzed_at"), "missing_sections": missing, "warning": warning, "edited": {},
-            "sent_to_provider": not provider.is_mock}
+    meta = {
+        "provider": provider.name,
+        "model": model,
+        "label": provider.label,
+        "generated_at": now(),
+        "analysis_id": project.get("analysis_id"),
+        "missing_sections": missing,
+        "warning": warning,
+        "edited": {},
+        "sent_to_provider": not provider.is_mock,
+    }
     (out_dir(pid) / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return meta
 
@@ -150,12 +175,13 @@ def sections_for(project: dict, provider, keys: list[str]) -> tuple[dict, str, s
 
 # ---- AI context --------------------------------------------------------------------------------
 
+
 def excerpt(project: dict, rel: str, limit: int) -> str | None:
     text = read_safe_text(Path(project["root_path"]), rel)
     if text is None:
         return None
     if rel.rsplit("/", 1)[-1].lower().startswith(".env"):  # example env files: variable names only
-        return "\n".join(l.split("=", 1)[0] + "=" for l in text.splitlines() if "=" in l and not l.lstrip().startswith("#"))
+        return "\n".join(ln.split("=", 1)[0] + "=" for ln in text.splitlines() if "=" in ln and not ln.lstrip().startswith("#"))
     return text if len(text) <= limit else text[:limit] + f"\n... [truncated, {len(text) - limit} more characters]"
 
 
@@ -171,17 +197,45 @@ def env_var_names(project: dict) -> list[str]:
 def facts_for_ai(project: dict) -> dict:
     a = project["analysis"]
     return {
-        "name": project["name"], "stats": project["stats"], "project_types": project["project_types"],
-        "languages": project["languages"], "frameworks": project["frameworks"],
-        "packages": [{**{k: p[k] for k in ("path", "ecosystem", "kind", "name", "manifests", "scripts", "meta")},
-                      "dependencies": p["dependencies"][:40], "dev_dependencies": p["dev_dependencies"][:25]} for p in project["packages"]],
+        "name": project["name"],
+        "stats": project["stats"],
+        "project_types": project["project_types"],
+        "languages": project["languages"],
+        "frameworks": project["frameworks"],
+        "packages": [
+            {
+                **{k: p[k] for k in ("path", "ecosystem", "kind", "name", "manifests", "scripts", "meta")},
+                "dependencies": p["dependencies"][:40],
+                "dev_dependencies": p["dev_dependencies"][:25],
+            }
+            for p in project["packages"]
+        ],
         "config_files": project["config_files"][:80],
-        "modules": [{k: m[k] for k in ("path", "kind", "kind_confidence", "kind_evidence", "code_files", "lines", "languages",
-                                       "roles", "endpoints", "databases", "key_files")} for m in a["modules"]],
+        "modules": [
+            {
+                k: m[k]
+                for k in (
+                    "path",
+                    "kind",
+                    "kind_confidence",
+                    "kind_evidence",
+                    "code_files",
+                    "lines",
+                    "languages",
+                    "roles",
+                    "endpoints",
+                    "databases",
+                    "key_files",
+                )
+            }
+            for m in a["modules"]
+        ],
         "endpoints": [{k: e.get(k) for k in ("method", "path", "file", "handler", "auth")} for e in a["endpoints"][:200]],
         "databases": [{"tech": d["tech"], "modules": d["modules"], "files": d["files"][:5]} for d in a["databases"]],
-        "relationships": [{**{k: r[k] for k in ("from", "to", "type", "count", "confidence")}, "evidence": r["evidence"][:2]}
-                          for r in a["relationships"][:60]],
+        "relationships": [
+            {**{k: r[k] for k in ("from", "to", "type", "count", "confidence")}, "evidence": r["evidence"][:2]}
+            for r in a["relationships"][:60]
+        ],
         "entrypoints": [{"path": c["path"], "evidence": c["evidence"], "confidence": c["confidence"]} for c in a["entrypoints"][:20]],
         "env_vars_from_examples": env_var_names(project),
         "analysis_notes": a["notes"],
@@ -211,9 +265,11 @@ def pick_excerpts(project: dict, budget: int = 150_000) -> list[tuple[str, str]]
         wanted.append((readme, 6000))
     for c in project["config_files"]:
         name = c["path"].rsplit("/", 1)[-1].lower()
-        if name in ("package.json", "pyproject.toml", "go.mod", "cargo.toml", "pom.xml", "gemfile", "composer.json") or \
-                re.match(r"requirements.*\.txt$|.*\.csproj$|dockerfile|docker-compose|compose\.ya?ml|makefile|\.env\.(example|sample|template)$|"
-                         r"appsettings\.json$|vite\.config|next\.config|application\.(properties|ya?ml)$", name):
+        if name in ("package.json", "pyproject.toml", "go.mod", "cargo.toml", "pom.xml", "gemfile", "composer.json") or re.match(
+            r"requirements.*\.txt$|.*\.csproj$|dockerfile|docker-compose|compose\.ya?ml|makefile|\.env\.(example|sample|template)$|"
+            r"appsettings\.json$|vite\.config|next\.config|application\.(properties|ya?ml)$",
+            name,
+        ):
             wanted.append((c["path"], 3000))
     wanted += [(c["path"], 3000) for c in project["config_files"] if c["path"].startswith(".github/workflows/")][:3]
     entry = sorted(a["entrypoints"], key=lambda c: c["confidence"] != "confirmed")
@@ -242,9 +298,11 @@ def pick_excerpts(project: dict, budget: int = 150_000) -> list[tuple[str, str]]
 def build_context(project: dict, keys: list[str] = SECTION_KEYS) -> str:
     excerpts = "\n\n".join(f'<file path="{rel}">\n{text}\n</file>' for rel, text in pick_excerpts(project))
     sections = "\n".join(f"=== SECTION: {k} ===\n({desc})" for k, _, desc in SECTIONS if k in keys)
-    return (f"<facts>\n{json.dumps(facts_for_ai(project), indent=1, default=str)}\n</facts>\n\n"
-            f"<directory_tree>\n{directory_tree(project)}\n</directory_tree>\n\n"
-            f"<file_excerpts>\n{excerpts}\n</file_excerpts>\n\n" + DOC_OUTPUT_FORMAT.format(sections=sections))
+    return (
+        f"<facts>\n{json.dumps(facts_for_ai(project), indent=1, default=str)}\n</facts>\n\n"
+        f"<directory_tree>\n{directory_tree(project)}\n</directory_tree>\n\n"
+        f"<file_excerpts>\n{excerpts}\n</file_excerpts>\n\n" + DOC_OUTPUT_FORMAT.format(sections=sections)
+    )
 
 
 def parse_sections(text: str) -> dict[str, str]:
@@ -253,6 +311,7 @@ def parse_sections(text: str) -> dict[str, str]:
 
 
 # ---- deterministic writer (mock provider and evidence tables) ----------------------------------
+
 
 def table(headers: list[str], rows: list[list]) -> str:
     cell = lambda v: str(v if v not in (None, "") else "—").replace("|", "\\|").replace("\n", " ")
@@ -280,12 +339,21 @@ def install_commands(project: dict) -> list[tuple[str, str, list[str]]]:
     out = []
     for p in project["packages"]:
         d = p["path"]
-        has = lambda n: (n if d == "." else f"{d}/{n}") in names
+        has = lambda n, d=d: (n if d == "." else f"{d}/{n}") in names
         cd = [] if d == "." else [f'cd "{d}"']
         eco = p["ecosystem"]
         if eco == "node":
-            tool = "pnpm install" if has("pnpm-lock.yaml") else "yarn install" if has("yarn.lock") else \
-                "bun install" if has("bun.lockb") or has("bun.lock") else "npm ci" if has("package-lock.json") else "npm install"
+            tool = (
+                "pnpm install"
+                if has("pnpm-lock.yaml")
+                else "yarn install"
+                if has("yarn.lock")
+                else "bun install"
+                if has("bun.lockb") or has("bun.lock")
+                else "npm ci"
+                if has("package-lock.json")
+                else "npm install"
+            )
             out.append((d, eco, cd + [tool]))
         elif eco == "python":
             cmds = cd + ["python -m venv .venv", "# Windows: .venv\\Scripts\\activate   macOS/Linux: source .venv/bin/activate"]
@@ -312,8 +380,16 @@ def install_commands(project: dict) -> list[tuple[str, str, list[str]]]:
     return out
 
 
-PREREQS = {"node": "Node.js (with npm)", "python": "Python 3", "go": "Go", "dotnet": ".NET SDK", "java": "JDK (Java)",
-           "rust": "Rust toolchain (cargo)", "ruby": "Ruby + Bundler", "php": "PHP + Composer"}
+PREREQS = {
+    "node": "Node.js (with npm)",
+    "python": "Python 3",
+    "go": "Go",
+    "dotnet": ".NET SDK",
+    "java": "JDK (Java)",
+    "rust": "Rust toolchain (cargo)",
+    "ruby": "Ruby + Bundler",
+    "php": "PHP + Composer",
+}
 
 
 def prerequisites(project: dict) -> list[str]:
@@ -321,8 +397,15 @@ def prerequisites(project: dict) -> list[str]:
     for eco in dict.fromkeys(p["ecosystem"] for p in project["packages"]):
         if eco not in PREREQS:
             continue
-        versions = sorted({str(v) for p in project["packages"] if p["ecosystem"] == eco
-                           for k, v in p["meta"].items() if k in ("go", "requires-python", "engines", "target_framework")})
+        versions = sorted(
+            {
+                str(v)
+                for p in project["packages"]
+                if p["ecosystem"] == eco
+                for k, v in p["meta"].items()
+                if k in ("go", "requires-python", "engines", "target_framework")
+            }
+        )
         out.append(PREREQS[eco] + (f" — manifest requires: {', '.join(versions)}" if versions else ""))
     if any(f["name"] == "Docker" for f in project["frameworks"]):
         out.append("Docker (optional, a Dockerfile is present)")
@@ -346,7 +429,7 @@ def test_commands(project: dict) -> list[str]:
 def mock_sections(project: dict) -> dict[str, str]:
     a = project["analysis"]
     s = project["stats"]
-    langs = ", ".join(f"{l['name']} ({l['percent']}%)" for l in project["languages"][:4]) or "no recognised language"
+    langs = ", ".join(f"{lang['name']} ({lang['percent']}%)" for lang in project["languages"][:4]) or "no recognised language"
     mods = [m for m in a["modules"] if m["kind"] not in ("tests", "docs") and m["code_files"]]
     by_cat: dict[str, list[str]] = {}
     for fw in project["frameworks"]:
@@ -354,49 +437,73 @@ def mock_sections(project: dict) -> dict[str, str]:
     sections: dict[str, str] = {}
 
     para = first_paragraph(project)
-    sections["overview"] = "\n\n".join(filter(None, [
-        f"**{project['name']}** is detected as: {'; '.join(project['project_types'])}. "
-        f"It contains {s['code_files']} source files ({s['code_lines']:,} lines of code) written mainly in {langs}, "
-        f"organised into {len(mods)} module(s).",
-        f"From the existing README:\n\n> {para}" if para else None,
-        "**Tech stack**\n\n" + "\n".join(f"- **{cat.title()}:** {', '.join(names)}" for cat, names in by_cat.items()) if by_cat else None,
-    ]))
+    sections["overview"] = "\n\n".join(
+        filter(
+            None,
+            [
+                f"**{project['name']}** is detected as: {'; '.join(project['project_types'])}. "
+                f"It contains {s['code_files']} source files ({s['code_lines']:,} lines of code) written mainly in {langs}, "
+                f"organised into {len(mods)} module(s).",
+                f"From the existing README:\n\n> {para}" if para else None,
+                "**Tech stack**\n\n" + "\n".join(f"- **{cat.title()}:** {', '.join(names)}" for cat, names in by_cat.items())
+                if by_cat
+                else None,
+            ],
+        )
+    )
 
     rel_lines = []
     for r in a["relationships"][:25]:
         target = r["to"][3:] + " (data store)" if r["to"].startswith("db:") else f"`{r['to']}`"
-        verb = {"imports": f"imports code from ({r['count']} import links)", "http": f"calls over HTTP {r.get('label', '')}",
-                "database": "uses"}[r["type"]]
+        verb = {
+            "imports": f"imports code from ({r['count']} import links)",
+            "http": f"calls over HTTP {r.get('label', '')}",
+            "database": "uses",
+        }[r["type"]]
         rel_lines.append(f"- `{r['from']}` {verb} {target}{conf_tag(r['confidence'])}")
     groups = []
     for kind in ("frontend", "fullstack", "backend", "cli", "shared"):
         ms = [m for m in mods if m["kind"] == kind]
         if ms:
             groups.append(f"- **{kind.title()}:** " + ", ".join(f"`{m['path']}`{conf_tag(m['kind_confidence'])}" for m in ms))
-    sections["architecture"] = "\n\n".join(filter(None, [
-        "The repository is split into the following parts (grouped by detected role):", "\n".join(groups),
-        "**Relationships found by static analysis**\n\n" + "\n".join(rel_lines) if rel_lines else
-        "No cross-module relationships could be confirmed from import statements.",
-        f"**Data stores:** {', '.join(d['tech'] for d in a['databases'])}" if a["databases"] else None,
-    ]))
+    sections["architecture"] = "\n\n".join(
+        filter(
+            None,
+            [
+                "The repository is split into the following parts (grouped by detected role):",
+                "\n".join(groups),
+                "**Relationships found by static analysis**\n\n" + "\n".join(rel_lines)
+                if rel_lines
+                else "No cross-module relationships could be confirmed from import statements.",
+                f"**Data stores:** {', '.join(d['tech'] for d in a['databases'])}" if a["databases"] else None,
+            ],
+        )
+    )
 
     blocks = []
     for m in mods:
         roles = ", ".join(f"{n} {r}" for r, n in sorted(m["roles"].items(), key=lambda x: -x[1])) or "no specific roles detected"
-        blocks.append("\n".join([
-            f"### `{m['path']}`",
-            f"- **Kind:** {m['kind']}{conf_tag(m['kind_confidence'])} — {m['kind_evidence']}",
-            f"- **Size:** {m['code_files']} source files, {m['lines']:,} lines ({', '.join(m['languages'])})",
-            f"- **Detected roles:** {roles}",
-            *([f"- **HTTP endpoints:** {m['endpoints']}"] if m["endpoints"] else []),
-            *([f"- **Databases:** {', '.join(m['databases'])}"] if m["databases"] else []),
-            "- **Key files:** " + ", ".join(f"`{p}`" for p in m["key_files"][:6]),
-        ]))
+        blocks.append(
+            "\n".join(
+                [
+                    f"### `{m['path']}`",
+                    f"- **Kind:** {m['kind']}{conf_tag(m['kind_confidence'])} — {m['kind_evidence']}",
+                    f"- **Size:** {m['code_files']} source files, {m['lines']:,} lines ({', '.join(m['languages'])})",
+                    f"- **Detected roles:** {roles}",
+                    *([f"- **HTTP endpoints:** {m['endpoints']}"] if m["endpoints"] else []),
+                    *([f"- **Databases:** {', '.join(m['databases'])}"] if m["databases"] else []),
+                    "- **Key files:** " + ", ".join(f"`{p}`" for p in m["key_files"][:6]),
+                ]
+            )
+        )
     sections["modules"] = "\n\n".join(blocks) or "No source modules were detected."
 
     inst = [f"**{PREREQS.get(eco, eco)} — `{d}`**\n\n```bash\n" + "\n".join(cmds) + "\n```" for d, eco, cmds in install_commands(project)]
-    sections["installation"] = ("Commands are derived from the manifests and lockfiles RepoLens found; RepoLens did not run them.\n\n"
-                                + "\n\n".join(inst)) if inst else "No dependency manifests were found, so installation steps could not be derived."
+    sections["installation"] = (
+        ("Commands are derived from the manifests and lockfiles RepoLens found; RepoLens did not run them.\n\n" + "\n\n".join(inst))
+        if inst
+        else "No dependency manifests were found, so installation steps could not be derived."
+    )
 
     dev = []
     for p in project["packages"]:
@@ -413,7 +520,9 @@ def mock_sections(project: dict) -> dict[str, str]:
         elif path.endswith(".py"):
             dev.append(f"- Run `{path}`: `python {path}` *(inferred — {e['evidence']})*")
     if "FastAPI" in {f["name"] for f in project["frameworks"]}:
-        dev.append("- FastAPI apps are usually served with `uvicorn <module>:app --reload` *(inferred; check the entry point for the app object)*")
+        dev.append(
+            "- FastAPI apps are usually served with `uvicorn <module>:app --reload` *(inferred; check the entry point for the app object)*"
+        )
     if tests := test_commands(project):
         dev.append("**Tests:** " + "; ".join(tests))
     env = env_var_names(project)
@@ -423,7 +532,10 @@ def mock_sections(project: dict) -> dict[str, str]:
 
     flow = []
     if a["entrypoints"]:
-        flow.append("**Entry points**\n\n" + "\n".join(f"- `{e['path']}` — {e['evidence']}{conf_tag(e['confidence'])}" for e in a["entrypoints"][:10]))
+        flow.append(
+            "**Entry points**\n\n"
+            + "\n".join(f"- `{e['path']}` — {e['evidence']}{conf_tag(e['confidence'])}" for e in a["entrypoints"][:10])
+        )
     if any(r["type"] == "http" for r in a["relationships"]) or a["endpoints"]:
         steps = []
         if any(r["type"] == "http" for r in a["relationships"]):
@@ -436,153 +548,311 @@ def mock_sections(project: dict) -> dict[str, str]:
         if a["databases"]:
             steps.append(f"Data access code uses {', '.join(d['tech'] for d in a['databases'])}.")
         steps.append("The handler returns the response.")
-        flow.append("**Request lifecycle (static reading, not a runtime trace)**\n\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(steps, 1)))
+        flow.append(
+            "**Request lifecycle (static reading, not a runtime trace)**\n\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(steps, 1))
+        )
     sections["execution_flow"] = "\n\n".join(flow) or "No entry points could be detected, so the execution flow is unknown."
 
     if a["endpoints"]:
-        rows = [[e["method"], f"`{e['path']}`", f"`{e['handler']}`" if e.get("handler") else "—", f"`{e['file']}:{e['line']}`"]
-                for e in a["endpoints"][:200]]
+        rows = [
+            [e["method"], f"`{e['path']}`", f"`{e['handler']}`" if e.get("handler") else "—", f"`{e['file']}:{e['line']}`"]
+            for e in a["endpoints"][:200]
+        ]
         more = f"\n\n_{len(a['endpoints']) - 200} more endpoints not shown._" if len(a["endpoints"]) > 200 else ""
-        sections["api"] = f"{len(a['endpoints'])} route definitions were found in source:\n\n" + \
-            table(["Method", "Path", "Handler", "Defined in"], rows) + more
+        sections["api"] = (
+            f"{len(a['endpoints'])} route definitions were found in source:\n\n"
+            + table(["Method", "Path", "Handler", "Defined in"], rows)
+            + more
+        )
     else:
         sections["api"] = "No HTTP route definitions were detected in this repository."
 
     cfg = [[f"`{c['path']}`", c["description"]] for c in project["config_files"][:60]]
-    sections["configuration"] = (table(["File", "Purpose"], cfg) if cfg else "No configuration files were detected.") + \
-        ("\n\n**Environment variables:** " + ", ".join(f"`{n}`" for n in env) if env else "")
+    sections["configuration"] = (table(["File", "Purpose"], cfg) if cfg else "No configuration files were detected.") + (
+        "\n\n**Environment variables:** " + ", ".join(f"`{n}`" for n in env) if env else ""
+    )
     return sections
 
 
 # ---- assembly ----------------------------------------------------------------------------------
+
 
 def assemble(project: dict, sections: dict[str, str], source_label: str) -> dict[str, str]:
     a = project["analysis"]
     s = project["stats"]
     ins = a["insights"]
     date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    banner = (f"> Generated by RepoLens on {date} using {source_label}. Items marked *(inferred)* or *(?)* are heuristic "
-              f"findings that static analysis could not confirm; verify them before relying on them.")
+    banner = (
+        f"> Generated by RepoLens on {date} using {source_label}. Items marked *(inferred)* or *(?)* are heuristic "
+        f"findings that static analysis could not confirm; verify them before relying on them."
+    )
     head = lambda name: f"# {project['name']} — {DOC_TITLES[name]}\n\n{banner}"
-    glance = table(["Metric", "Value"], [
-        ["Source files", f"{s['code_files']:,} ({s['code_lines']:,} lines)"],
-        ["Languages", ", ".join(f"{l['name']} {l['percent']}%" for l in project["languages"][:5])],
-        ["Frameworks & tools", ", ".join(f["name"] for f in project["frameworks"])],
-        ["Project type", "; ".join(project["project_types"])],
-        ["Modules", str(len(a["modules"]))], ["HTTP endpoints", str(len(a["endpoints"]))],
-    ])
+    glance = table(
+        ["Metric", "Value"],
+        [
+            ["Source files", f"{s['code_files']:,} ({s['code_lines']:,} lines)"],
+            ["Languages", ", ".join(f"{lang['name']} {lang['percent']}%" for lang in project["languages"][:5])],
+            ["Frameworks & tools", ", ".join(f["name"] for f in project["frameworks"])],
+            ["Project type", "; ".join(project["project_types"])],
+            ["Modules", str(len(a["modules"]))],
+            ["HTTP endpoints", str(len(a["endpoints"]))],
+        ],
+    )
     doc_index = "\n".join(f"- [{n}]({n}) — {DOC_TITLES[n]}" for n in DOCS if n != "README.md")
-    mod_summary = table(["Module", "Kind", "Files", "Languages"],
-                        [[f"`{m['path']}`", m["kind"] + conf_tag(m["kind_confidence"]), m["code_files"], ", ".join(m["languages"])]
-                         for m in a["modules"]])
+    mod_summary = table(
+        ["Module", "Kind", "Files", "Languages"],
+        [[f"`{m['path']}`", m["kind"] + conf_tag(m["kind_confidence"]), m["code_files"], ", ".join(m["languages"])] for m in a["modules"]],
+    )
     files: dict[str, str] = {}
-    files["README.md"] = "\n\n".join([
-        f"# {project['name']}", banner, "## Overview", sections["overview"], "## At a glance", glance,
-        "## Getting started", "See [INSTALLATION.md](INSTALLATION.md) for prerequisites and setup, and "
-        "[DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md) for day-to-day development.",
-        "## Modules", mod_summary, "## Execution flow", sections["execution_flow"], "## Documentation", doc_index,
-    ])
+    files["README.md"] = "\n\n".join(
+        [
+            f"# {project['name']}",
+            banner,
+            "## Overview",
+            sections["overview"],
+            "## At a glance",
+            glance,
+            "## Getting started",
+            "See [INSTALLATION.md](INSTALLATION.md) for prerequisites and setup, and "
+            "[DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md) for day-to-day development.",
+            "## Modules",
+            mod_summary,
+            "## Execution flow",
+            sections["execution_flow"],
+            "## Documentation",
+            doc_index,
+        ]
+    )
 
-    mods = table(["Module", "Kind", "Confidence", "Evidence", "Files", "Lines", "Languages"],
-                 [[f"`{m['path']}`", m["kind"], m["kind_confidence"], m["kind_evidence"], m["code_files"], f"{m['lines']:,}",
-                   ", ".join(m["languages"])] for m in a["modules"]])
-    rels = table(["From", "To", "Type", "Count", "Confidence", "Evidence"],
-                 [[f"`{r['from']}`", f"`{r['to']}`", r["type"], r["count"], r["confidence"], "; ".join(r["evidence"][:2])]
-                  for r in a["relationships"][:80]]) if a["relationships"] else "No cross-module relationships were confirmed."
+    mods = table(
+        ["Module", "Kind", "Confidence", "Evidence", "Files", "Lines", "Languages"],
+        [
+            [
+                f"`{m['path']}`",
+                m["kind"],
+                m["kind_confidence"],
+                m["kind_evidence"],
+                m["code_files"],
+                f"{m['lines']:,}",
+                ", ".join(m["languages"]),
+            ]
+            for m in a["modules"]
+        ],
+    )
+    rels = (
+        table(
+            ["From", "To", "Type", "Count", "Confidence", "Evidence"],
+            [
+                [f"`{r['from']}`", f"`{r['to']}`", r["type"], r["count"], r["confidence"], "; ".join(r["evidence"][:2])]
+                for r in a["relationships"][:80]
+            ],
+        )
+        if a["relationships"]
+        else "No cross-module relationships were confirmed."
+    )
     comps = [c for c in a["components"] if c["role"] != "api-client"]
-    arch = [head("ARCHITECTURE.md"), "## Architecture overview", sections["architecture"],
-            "## Architecture diagram", f"```mermaid\n{a['diagrams']['architecture']}\n```",
-            "Solid arrows are confirmed by import statements resolved inside the repository; dashed arrows are inferred. "
-            "A module name followed by (?) has an inferred role."]
+    arch = [
+        head("ARCHITECTURE.md"),
+        "## Architecture overview",
+        sections["architecture"],
+        "## Architecture diagram",
+        f"```mermaid\n{a['diagrams']['architecture']}\n```",
+        "Solid arrows are confirmed by import statements resolved inside the repository; dashed arrows are inferred. "
+        "A module name followed by (?) has an inferred role.",
+    ]
     if "layers" in a["diagrams"]:
-        arch += ["## Layer diagram", "How file roles depend on each other (counts are resolved file-to-file imports):",
-                 f"```mermaid\n{a['diagrams']['layers']}\n```"]
-    arch += ["## Modules", mods, "## Relationships", rels, "## Components",
-             (table(["Role", "File", "Confidence", "Evidence"], [[c["role"], f"`{c['path']}`", c["confidence"], c["evidence"]] for c in comps[:80]])
-              if comps else "None detected.") + (f"\n\n_{len(comps) - 80} more components not shown._" if len(comps) > 80 else ""),
-             "## Data stores", "\n".join(f"- **{d['tech']}** — used in {', '.join(f'`{m}`' for m in d['modules']) or 'tests only'} "
-                                        "(read/write direction not determined)" for d in a["databases"]) or "No database integrations were detected.",
-             "## Execution flow", sections["execution_flow"], "## Analysis notes and limitations", "\n".join(f"- {n}" for n in a["notes"])]
+        arch += [
+            "## Layer diagram",
+            "How file roles depend on each other (counts are resolved file-to-file imports):",
+            f"```mermaid\n{a['diagrams']['layers']}\n```",
+        ]
+    arch += [
+        "## Modules",
+        mods,
+        "## Relationships",
+        rels,
+        "## Components",
+        (
+            table(
+                ["Role", "File", "Confidence", "Evidence"],
+                [[c["role"], f"`{c['path']}`", c["confidence"], c["evidence"]] for c in comps[:80]],
+            )
+            if comps
+            else "None detected."
+        )
+        + (f"\n\n_{len(comps) - 80} more components not shown._" if len(comps) > 80 else ""),
+        "## Data stores",
+        "\n".join(
+            f"- **{d['tech']}** — used in {', '.join(f'`{m}`' for m in d['modules']) or 'tests only'} (read/write direction not determined)"
+            for d in a["databases"]
+        )
+        or "No database integrations were detected.",
+        "## Execution flow",
+        sections["execution_flow"],
+        "## Analysis notes and limitations",
+        "\n".join(f"- {n}" for n in a["notes"]),
+    ]
     files["ARCHITECTURE.md"] = "\n\n".join(arch)
 
     prereq = "\n".join(f"- {p}" for p in prerequisites(project)) or "- None could be determined from the manifests."
-    files["INSTALLATION.md"] = "\n\n".join([
-        head("INSTALLATION.md"), "## Prerequisites", prereq, "## Installation", sections["installation"],
-        "## Development setup", sections["development_setup"], "## Configuration", sections["configuration"],
-        "> [!NOTE]\n> RepoLens never runs repository commands. Verify these steps in your environment.",
-    ])
+    files["INSTALLATION.md"] = "\n\n".join(
+        [
+            head("INSTALLATION.md"),
+            "## Prerequisites",
+            prereq,
+            "## Installation",
+            sections["installation"],
+            "## Development setup",
+            sections["development_setup"],
+            "## Configuration",
+            sections["configuration"],
+            "> [!NOTE]\n> RepoLens never runs repository commands. Verify these steps in your environment.",
+        ]
+    )
 
-    ep_rows = [[e["method"], f"`{e['path']}`", f"`{e['handler']}`" if e.get("handler") else "not detected",
-                e.get("auth") or "none detected", e.get("request"), e.get("response"), f"`{e['file']}:{e['line']}`",
-                f"{e['evidence']}" + (f" / {e['handler_method']}" if e.get("handler_method") else "")] for e in a["endpoints"][:500]]
-    files["API_REFERENCE.md"] = "\n\n".join([
-        head("API_REFERENCE.md"), "## Overview", sections["api"], "## Endpoint inventory (static analysis)",
-        table(["Method", "Path", "Handler", "Auth hint", "Request (signature)", "Response", "Source", "Detected by"], ep_rows)
-        if ep_rows else "No endpoints were detected.",
-        "Request and response columns show only what is literally in the handler signature or decorator. Auth hints are "
-        "pattern matches (middleware names, `[Authorize]`, `Depends(...)`) and should be verified. Handlers detected by "
-        "`regex` are pattern-based; `python-ast` handlers come from the parsed syntax tree.",
-    ])
+    ep_rows = [
+        [
+            e["method"],
+            f"`{e['path']}`",
+            f"`{e['handler']}`" if e.get("handler") else "not detected",
+            e.get("auth") or "none detected",
+            e.get("request"),
+            e.get("response"),
+            f"`{e['file']}:{e['line']}`",
+            f"{e['evidence']}" + (f" / {e['handler_method']}" if e.get("handler_method") else ""),
+        ]
+        for e in a["endpoints"][:500]
+    ]
+    files["API_REFERENCE.md"] = "\n\n".join(
+        [
+            head("API_REFERENCE.md"),
+            "## Overview",
+            sections["api"],
+            "## Endpoint inventory (static analysis)",
+            table(["Method", "Path", "Handler", "Auth hint", "Request (signature)", "Response", "Source", "Detected by"], ep_rows)
+            if ep_rows
+            else "No endpoints were detected.",
+            "Request and response columns show only what is literally in the handler signature or decorator. Auth hints are "
+            "pattern matches (middleware names, `[Authorize]`, `Depends(...)`) and should be verified. Handlers detected by "
+            "`regex` are pattern-based; `python-ast` handlers come from the parsed syntax tree.",
+        ]
+    )
 
     tests = test_commands(project)
-    files["DEVELOPMENT_GUIDE.md"] = "\n\n".join([
-        head("DEVELOPMENT_GUIDE.md"), "## Running the project", sections["development_setup"],
-        "## How a request flows", sections["execution_flow"],
-        "## Project layout", f"```text\n{directory_tree(project, max_lines=80, depth=2)}\n```",
-        "## Testing", ("\n".join(f"- {t}" for t in tests) if tests else "No test runner could be identified.") + "\n\n" +
-        table(["Module", "Source files", "Test files"], [[f"`{t['module']}`", t["code_files"], t["test_files"]] for t in ins["test_ratio"]]),
-        "## Hotspots worth knowing", table(["File", "Imported by (files)"], [[f"`{h['path']}`", h["count"]] for h in ins["fan_in"][:10]])
-        if ins["fan_in"] else "No import hotspots detected.",
-    ])
+    files["DEVELOPMENT_GUIDE.md"] = "\n\n".join(
+        [
+            head("DEVELOPMENT_GUIDE.md"),
+            "## Running the project",
+            sections["development_setup"],
+            "## How a request flows",
+            sections["execution_flow"],
+            "## Project layout",
+            f"```text\n{directory_tree(project, max_lines=80, depth=2)}\n```",
+            "## Testing",
+            ("\n".join(f"- {t}" for t in tests) if tests else "No test runner could be identified.")
+            + "\n\n"
+            + table(
+                ["Module", "Source files", "Test files"],
+                [[f"`{t['module']}`", t["code_files"], t["test_files"]] for t in ins["test_ratio"]],
+            ),
+            "## Hotspots worth knowing",
+            table(["File", "Imported by (files)"], [[f"`{h['path']}`", h["count"]] for h in ins["fan_in"][:10]])
+            if ins["fan_in"]
+            else "No import hotspots detected.",
+        ]
+    )
 
-    blocks = [head("MODULES.md"), "## Summary", mod_summary, "## Module details", sections["modules"], "## Module reference (static analysis)"]
+    blocks = [
+        head("MODULES.md"),
+        "## Summary",
+        mod_summary,
+        "## Module details",
+        sections["modules"],
+        "## Module reference (static analysis)",
+    ]
     for m in a["modules"]:
         out_deps = [r for r in a["relationships"] if r["from"] == m["path"]]
         in_deps = [r for r in a["relationships"] if r["to"] == m["path"]]
         eps = [e for e in a["endpoints"] if e["module"] == m["path"]]
-        blocks.append("\n".join([
-            f"### `{m['path']}`",
-            f"{m['kind']}{conf_tag(m['kind_confidence'])} — {m['kind_evidence']}. {m['code_files']} source files, {m['symbols']} symbols, "
-            f"{m['test_files']} test files.",
-            "", "- **Depends on:** " + (", ".join(f"`{r['to']}` ({r['type']}{conf_tag(r['confidence'])})" for r in out_deps) or "nothing detected"),
-            "- **Used by:** " + (", ".join(f"`{r['from']}` ({r['type']}{conf_tag(r['confidence'])})" for r in in_deps) or "nothing detected"),
-            "- **Endpoints:** " + (", ".join(f"`{e['method']} {e['path']}`" for e in eps[:12]) + (" …" if len(eps) > 12 else "") if eps else "none"),
-            "- **Key files:** " + ", ".join(f"`{p}`" for p in m["key_files"]),
-        ]))
+        blocks.append(
+            "\n".join(
+                [
+                    f"### `{m['path']}`",
+                    f"{m['kind']}{conf_tag(m['kind_confidence'])} — {m['kind_evidence']}. "
+                    f"{m['code_files']} source files, {m['symbols']} symbols, "
+                    f"{m['test_files']} test files.",
+                    "",
+                    "- **Depends on:** "
+                    + (", ".join(f"`{r['to']}` ({r['type']}{conf_tag(r['confidence'])})" for r in out_deps) or "nothing detected"),
+                    "- **Used by:** "
+                    + (", ".join(f"`{r['from']}` ({r['type']}{conf_tag(r['confidence'])})" for r in in_deps) or "nothing detected"),
+                    "- **Endpoints:** "
+                    + (", ".join(f"`{e['method']} {e['path']}`" for e in eps[:12]) + (" …" if len(eps) > 12 else "") if eps else "none"),
+                    "- **Key files:** " + ", ".join(f"`{p}`" for p in m["key_files"]),
+                ]
+            )
+        )
     files["MODULES.md"] = "\n\n".join(blocks)
 
     dep_parts = [head("DEPENDENCIES.md"), "## External dependencies (from manifests)"]
     for p in project["packages"]:
         rows = [[f"`{d}`", "runtime"] for d in p["dependencies"]] + [[f"`{d}`", "development"] for d in p["dev_dependencies"]]
-        dep_parts.append(f"### `{p['path']}` ({p['ecosystem']}, {', '.join(p['manifests'])})\n\n" +
-                         (table(["Package", "Type"], rows[:150]) if rows else "No dependencies declared."))
+        dep_parts.append(
+            f"### `{p['path']}` ({p['ecosystem']}, {', '.join(p['manifests'])})\n\n"
+            + (table(["Package", "Type"], rows[:150]) if rows else "No dependencies declared.")
+        )
     if not project["packages"]:
         dep_parts.append("No dependency manifests were found.")
-    dep_parts += ["## Internal module dependencies", rels, f"```mermaid\n{a['diagrams']['architecture']}\n```",
-                  "## Dependency cycles",
-                  ("\n".join(f"- Modules: {' ↔ '.join(f'`{x}`' for x in c)}" for c in ins["module_cycles"]) or "- No module-level cycles.") + "\n" +
-                  ("\n".join(f"- Files: {' ↔ '.join(f'`{x}`' for x in c[:8])}" for c in ins["file_cycles"][:10]) or "- No file-level import cycles."),
-                  "## Orphan candidates", ins["orphan_note"] + "\n\n" +
-                  ("\n".join(f"- `{p}`" for p in (ins["orphan_candidates"] or [])[:60]) or "None found.")]
+    dep_parts += [
+        "## Internal module dependencies",
+        rels,
+        f"```mermaid\n{a['diagrams']['architecture']}\n```",
+        "## Dependency cycles",
+        ("\n".join(f"- Modules: {' ↔ '.join(f'`{x}`' for x in c)}" for c in ins["module_cycles"]) or "- No module-level cycles.")
+        + "\n"
+        + (
+            "\n".join(f"- Files: {' ↔ '.join(f'`{x}`' for x in c[:8])}" for c in ins["file_cycles"][:10])
+            or "- No file-level import cycles."
+        ),
+        "## Orphan candidates",
+        ins["orphan_note"] + "\n\n" + ("\n".join(f"- `{p}`" for p in (ins["orphan_candidates"] or [])[:60]) or "None found."),
+    ]
     files["DEPENDENCIES.md"] = "\n\n".join(dep_parts)
 
     names = {f["path"].rsplit("/", 1)[-1].lower(): f["path"] for f in project["files"]}
     existing = names.get("contributing.md")
-    style = [c for c in project["config_files"] if re.search(r"eslint|prettier|editorconfig|ruff|flake8|mypy|pylint|stylecop|golangci", c["path"].lower())]
-    scripts = [(p["path"], k, v) for p in project["packages"] for k, v in p["scripts"].items()
-               if re.search(r"lint|format|test|check|typecheck|build", k)]
-    files["CONTRIBUTING.md"] = "\n\n".join([
-        head("CONTRIBUTING.md"),
-        f"> [!NOTE]\n> The repository already has its own contributing guide at `{existing}`; it takes precedence over this generated summary."
-        if existing else "> [!NOTE]\n> No contributing policy was found in the repository. This guide only lists what RepoLens could detect; "
-                         "agree branch, review and release rules with the maintainers.",
-        "## Getting set up", "Follow [INSTALLATION.md](INSTALLATION.md), then [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md).",
-        "## Checks to run before opening a change",
-        "\n".join(f"- `{'npm run ' + k}` in `{d}` — runs `{v}`" for d, k, v in scripts[:15]) + ("\n" if scripts else "") +
-        "\n".join(f"- {t}" for t in tests) or "No lint/test commands were detected.",
-        "## Code style configuration", "\n".join(f"- `{c['path']}` — {c['description']}" for c in style) or "No formatter or linter configuration was detected.",
-        "## Where things live", mod_summary,
-    ])
+    style = [
+        c
+        for c in project["config_files"]
+        if re.search(r"eslint|prettier|editorconfig|ruff|flake8|mypy|pylint|stylecop|golangci", c["path"].lower())
+    ]
+    scripts = [
+        (p["path"], k, v)
+        for p in project["packages"]
+        for k, v in p["scripts"].items()
+        if re.search(r"lint|format|test|check|typecheck|build", k)
+    ]
+    files["CONTRIBUTING.md"] = "\n\n".join(
+        [
+            head("CONTRIBUTING.md"),
+            f"> [!NOTE]\n> The repository already has its own contributing guide at `{existing}`; "
+            "it takes precedence over this generated summary."
+            if existing
+            else "> [!NOTE]\n> No contributing policy was found in the repository. This guide only lists what RepoLens could detect; "
+            "agree branch, review and release rules with the maintainers.",
+            "## Getting set up",
+            "Follow [INSTALLATION.md](INSTALLATION.md), then [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md).",
+            "## Checks to run before opening a change",
+            "\n".join(f"- `{'npm run ' + k}` in `{d}` — runs `{v}`" for d, k, v in scripts[:15])
+            + ("\n" if scripts else "")
+            + "\n".join(f"- {t}" for t in tests)
+            or "No lint/test commands were detected.",
+            "## Code style configuration",
+            "\n".join(f"- `{c['path']}` — {c['description']}" for c in style) or "No formatter or linter configuration was detected.",
+            "## Where things live",
+            mod_summary,
+        ]
+    )
 
     files["diagrams/architecture.mmd"] = a["diagrams"]["architecture"] + "\n"
     if "layers" in a["diagrams"]:

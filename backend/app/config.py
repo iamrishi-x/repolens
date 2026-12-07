@@ -1,8 +1,10 @@
 """Paths, environment, and non-secret runtime settings."""
+
 from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]  # the repolens/ folder
@@ -35,10 +37,27 @@ DEFAULT_SETTINGS = {
     "extra_ignored_dirs": [],
     "max_file_kb": 1024,
     "max_files": 20000,
+    # Neo4j (non-secret; the password comes from NEO4J_PASSWORD or a session value held in memory)
+    "neo4j_uri": "",
+    "neo4j_username": "",
+    "neo4j_database": "",
+    "neo4j_auth_mode": "basic",
+    "neo4j_allow_writes": False,
 }
 EDITABLE = {
-    "ai_provider": str, "fable_model": str, "fable_base_url": str, "fable_effort": str,
-    "fable_timeout_seconds": float, "extra_ignored_dirs": list, "max_file_kb": int, "max_files": int,
+    "ai_provider": str,
+    "fable_model": str,
+    "fable_base_url": str,
+    "fable_effort": str,
+    "fable_timeout_seconds": float,
+    "extra_ignored_dirs": list,
+    "max_file_kb": int,
+    "max_files": int,
+    "neo4j_uri": str,
+    "neo4j_username": str,
+    "neo4j_database": str,
+    "neo4j_auth_mode": str,
+    "neo4j_allow_writes": bool,
 }
 
 # Secrets live only in the environment or in process memory; never on disk, never sent to the browser.
@@ -84,6 +103,9 @@ def save_settings(changes: dict) -> dict:
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise ValueError(f"{key} must be a list of folder names")
             value = sorted({v.strip().strip("/\\") for v in value if v.strip()})
+        elif kind is bool:
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be true or false")
         else:
             value = kind(value)
         settings[key] = value
@@ -91,6 +113,10 @@ def save_settings(changes: dict) -> dict:
         raise ValueError("ai_provider must be auto, fable or mock")
     if settings["fable_effort"] not in ("low", "medium", "high", "xhigh", "max"):
         raise ValueError("fable_effort must be low, medium, high, xhigh or max")
+    if settings["neo4j_auth_mode"] not in ("basic", "none"):
+        raise ValueError("neo4j_auth_mode must be basic or none")
+    if settings["neo4j_uri"] and not re.match(r"^(bolt|neo4j)(\+s|\+ssc)?://", settings["neo4j_uri"]):
+        raise ValueError("neo4j_uri must start with bolt://, neo4j://, bolt+s:// or neo4j+s://")
     if not 16 <= settings["max_file_kb"] <= 10240 or not 100 <= settings["max_files"] <= 200000:
         raise ValueError("max_file_kb must be 16-10240 and max_files 100-200000")
     DATA_DIR.mkdir(parents=True, exist_ok=True)

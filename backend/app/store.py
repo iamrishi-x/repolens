@@ -1,4 +1,5 @@
 """JSON persistence: project registry (the approved roots), analysis results and activity."""
+
 from __future__ import annotations
 
 import hashlib
@@ -7,6 +8,7 @@ import os
 import re
 import shutil
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,7 +27,7 @@ def now() -> str:
 
 
 def project_id(root: Path) -> str:
-    return hashlib.sha1(os.path.normcase(str(root)).encode()).hexdigest()[:12]
+    return hashlib.sha1(os.path.normcase(str(root)).encode(), usedforsecurity=False).hexdigest()[:12]
 
 
 def _dir(pid: str) -> Path:
@@ -38,20 +40,29 @@ def _write(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, default=str), encoding="utf-8")
-    tmp.replace(path)  # atomic: a crash never leaves half-written JSON
+    for attempt in range(20):
+        try:
+            tmp.replace(path)  # atomic: a crash never leaves half-written JSON
+            return
+        except PermissionError:  # Windows: a reader, antivirus or the indexer briefly holds the target open
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 def _read(path: Path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        raise NotFound("Project not found")
+        raise NotFound("Project not found") from None
 
 
 def list_projects() -> list[dict]:
     out = []
-    if PROJECTS_DIR.exists():
-        for d in PROJECTS_DIR.iterdir():
+    with _lock:  # never read a project.json while it is being replaced
+        dirs = list(PROJECTS_DIR.iterdir()) if PROJECTS_DIR.exists() else []
+    for d in dirs:
+        with _lock:
             try:
                 out.append(_read(d / "project.json"))
             except (NotFound, ValueError, OSError):
@@ -77,8 +88,17 @@ def create_project(root: Path) -> dict:
             return get_project(pid)
         except NotFound:
             pass
-        meta = {"id": pid, "name": root.name, "root_path": str(root), "added_at": now(), "schema_version": SCHEMA_VERSION,
-                "analysis_status": "not_started", "analyzed_at": None, "analysis_message": None, "activity": []}
+        meta = {
+            "id": pid,
+            "name": root.name,
+            "root_path": str(root),
+            "added_at": now(),
+            "schema_version": SCHEMA_VERSION,
+            "analysis_status": "not_started",
+            "analyzed_at": None,
+            "analysis_message": None,
+            "activity": [],
+        }
         save_project(meta)
         add_activity(pid, "project", f"Added {root}")
         return get_project(pid)

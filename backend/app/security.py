@@ -1,4 +1,5 @@
 """Filesystem safety (root validation, traversal and symlink guards) and secret handling."""
+
 from __future__ import annotations
 
 import fnmatch
@@ -7,9 +8,30 @@ import re
 from pathlib import Path
 
 EXAMPLE_ENV = {".env.example", ".env.sample", ".env.template"}
-SENSITIVE_GLOBS = [".env*", "*.pem", "*.key", "*.pfx", "*.p12", "*.crt", "*.cer", "*.jks", "*.keystore", "id_rsa*",
-                   "id_ed25519*", "id_ecdsa*", "credentials*", "secrets.*", "*.secret", ".npmrc", ".pypirc", ".netrc",
-                   "*.kdbx", "token", "token.*", "*.token"]
+SENSITIVE_GLOBS = [
+    ".env*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "*.p12",
+    "*.crt",
+    "*.cer",
+    "*.jks",
+    "*.keystore",
+    "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
+    "credentials*",
+    "secrets.*",
+    "*.secret",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    "*.kdbx",
+    "token",
+    "token.*",
+    "*.token",
+]
 
 
 class UnsafePath(ValueError):
@@ -26,7 +48,7 @@ def validate_root(raw: str) -> Path:
     try:
         path = path.resolve(strict=True)
     except OSError:
-        raise UnsafePath(f"Folder not found: {raw}")
+        raise UnsafePath(f"Folder not found: {raw}") from None
     if not path.is_dir():
         raise UnsafePath(f"Not a folder: {path}")
     if path.parent == path:
@@ -65,10 +87,13 @@ def is_sensitive(name: str) -> bool:
 
 
 SECRET_ASSIGN = re.compile(
-    r"""(?i)((?:api[_-]?key|secret|token|password|passwd|pwd|connection[_-]?string|private[_-]?key|access[_-]?key|credentials?)[\w.-]*["']?\s*[:=]\s*)(["'])([^"'\n]+)(["'])""")
-SECRET_TOKENS = re.compile(r"sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|"
-                           r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|"
-                           r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")
+    r"""(?i)((?:api[_-]?key|secret|token|password|passwd|pwd|connection[_-]?string|private[_-]?key|access[_-]?key|credentials?)[\w.-]*["']?\s*[:=]\s*)(["'])([^"'\n]+)(["'])"""
+)
+SECRET_TOKENS = re.compile(
+    r"sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|"
+    r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+)
 CONFIG_VALUE = re.compile(r"""(?im)^(\s*["']?[\w.-]*(?:key|secret|token|password|pwd|connection)[\w.-]*["']?\s*[:=]\s*)(\S.*)$""")
 CONFIG_EXT = re.compile(r"\.(json|ya?ml|toml|ini|properties|config|cfg|conf|xml)$", re.I)
 
@@ -79,6 +104,12 @@ def redact(text: str, is_config: bool = False) -> str:
     if is_config:
         text = CONFIG_VALUE.sub(r"\1<redacted>", text)
     return text
+
+
+def scrub_url(url: str) -> str:
+    """Drop credentials and query values from a URL literal before it is stored or shown."""
+    url = re.sub(r"(//)[^/@\s]+@", r"\1<redacted>@", url)
+    return re.sub(r"([?&][^=&#]+)=[^&#]*", r"\1=<redacted>", url)
 
 
 def read_safe_text(root: Path, rel: str, limit: int = 2_000_000) -> str | None:

@@ -1,4 +1,5 @@
 """Provider contract shared by the Fable adapter and the deterministic mock."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

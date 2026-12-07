@@ -1,4 +1,5 @@
 """Static execution flows and estimated impact analysis over the persisted import/call graphs."""
+
 from __future__ import annotations
 
 import posixpath
@@ -39,20 +40,35 @@ def execution_flow(project: dict, endpoint_id: str, max_depth: int = 6) -> dict:
     edges: list[dict] = []
 
     def node(nid, label, kind, path=None, line=None, confidence="confirmed", detail=None):
-        nodes.setdefault(nid, {"id": nid, "label": label, "type": kind, "path": path, "line": line,
-                               "confidence": confidence, "detail": detail})
+        nodes.setdefault(
+            nid, {"id": nid, "label": label, "type": kind, "path": path, "line": line, "confidence": confidence, "detail": detail}
+        )
 
     node(ep["id"], f"{ep['method']} {ep['path']}", "endpoint", ep["file"], ep["line"], detail=ep["evidence"])
     handler = ep.get("handler")
     if handler and handler != "inline handler":
         hid = f"{ep['file']}::{handler}"
-        node(hid, handler, "handler", ep["file"], _symbol_line(files, ep["file"], handler) or ep["line"],
-             "confirmed" if ep.get("handler_method") == "python-ast" else "inferred", f"detected by {ep.get('handler_method')}")
+        node(
+            hid,
+            handler,
+            "handler",
+            ep["file"],
+            _symbol_line(files, ep["file"], handler) or ep["line"],
+            "confirmed" if ep.get("handler_method") == "python-ast" else "inferred",
+            f"detected by {ep.get('handler_method')}",
+        )
     else:
         hid = f"file:{ep['file']}"
         node(hid, ep["file"].rsplit("/", 1)[-1], "file", ep["file"], ep["line"], detail="handler not identified")
-    edges.append({"source": ep["id"], "target": hid, "type": "handled_by", "confidence": nodes[hid]["confidence"],
-                  "evidence": f"{ep['file']}:{ep['line']}"})
+    edges.append(
+        {
+            "source": ep["id"],
+            "target": hid,
+            "type": "handled_by",
+            "confidence": nodes[hid]["confidence"],
+            "evidence": f"{ep['file']}:{ep['line']}",
+        }
+    )
 
     # 1) Python call graph from the handler (resolved with the AST)
     calls_from = defaultdict(list)
@@ -67,8 +83,15 @@ def execution_flow(project: dict, endpoint_id: str, max_depth: int = 6) -> dict:
         for c in calls_from.get(cur, []):
             tgt_path, sym = c["to"].split("::", 1)
             node(c["to"], sym, "function", tgt_path, _symbol_line(files, tgt_path, sym), "confirmed", "python-ast")
-            edges.append({"source": cur, "target": c["to"], "type": "calls", "confidence": "confirmed",
-                          "evidence": f"call at {c['from'].split('::')[0]}:{c['line']}"})
+            edges.append(
+                {
+                    "source": cur,
+                    "target": c["to"],
+                    "type": "calls",
+                    "confidence": "confirmed",
+                    "evidence": f"call at {c['from'].split('::')[0]}:{c['line']}",
+                }
+            )
             visited_files.add(tgt_path)
             if c["to"] not in seen:
                 seen.add(c["to"])
@@ -86,12 +109,28 @@ def execution_flow(project: dict, endpoint_id: str, max_depth: int = 6) -> dict:
             if dst in seen_files or not (_roles(f) & FLOW_ROLES):
                 continue
             seen_files.add(dst)
-            src_id = next((n for n in nodes if nodes[n]["path"] == path and nodes[n]["type"] in ("handler", "function", "file")), f"file:{path}")
+            src_id = next(
+                (n for n in nodes if nodes[n]["path"] == path and nodes[n]["type"] in ("handler", "function", "file")), f"file:{path}"
+            )
             node(src_id, path.rsplit("/", 1)[-1], "file", path)
-            node(f"file:{dst}", dst.rsplit("/", 1)[-1], sorted(_roles(f) & FLOW_ROLES)[0], dst, None, "inferred",
-                 "imported; no resolved call")
-            edges.append({"source": src_id, "target": f"file:{dst}", "type": "imports", "confidence": "inferred",
-                          "evidence": f"{path} imports {dst}"})
+            node(
+                f"file:{dst}",
+                dst.rsplit("/", 1)[-1],
+                sorted(_roles(f) & FLOW_ROLES)[0],
+                dst,
+                None,
+                "inferred",
+                "imported; no resolved call",
+            )
+            edges.append(
+                {
+                    "source": src_id,
+                    "target": f"file:{dst}",
+                    "type": "imports",
+                    "confidence": "inferred",
+                    "evidence": f"{path} imports {dst}",
+                }
+            )
             frontier.append((dst, depth + 1))
 
     # 3) Data stores reached by the visited files
@@ -99,12 +138,21 @@ def execution_flow(project: dict, endpoint_id: str, max_depth: int = 6) -> dict:
         for tech in files.get(path, {}).get("db", []):
             node(f"database:{tech}", tech, "database")
             src = next((n for n in nodes if nodes[n]["path"] == path), f"file:{path}")
-            edges.append({"source": src, "target": f"database:{tech}", "type": "uses", "confidence": "confirmed",
-                          "evidence": f"{path} imports {tech}"})
+            edges.append(
+                {
+                    "source": src,
+                    "target": f"database:{tech}",
+                    "type": "uses",
+                    "confidence": "confirmed",
+                    "evidence": f"{path} imports {tech}",
+                }
+            )
     return {
-        "endpoint": ep, "nodes": list(nodes.values()), "edges": edges,
+        "endpoint": ep,
+        "nodes": list(nodes.values()),
+        "edges": edges,
         "label": "Static analysis — not a runtime trace. Solid steps are calls resolved from the Python AST or route "
-                 "declarations; dashed steps are file imports toward service/data files (a dependency, not a proven call).",
+        "declarations; dashed steps are file imports toward service/data files (a dependency, not a proven call).",
         "complete": bool(calls_from) or not ep["file"].endswith(".py"),
     }
 
@@ -120,8 +168,11 @@ def impact(project: dict, target_type: str, target: str, max_depth: int = 4) -> 
             raise NotFound("File not found in the analysis.")
         start = {target}
     elif target_type == "module":
-        start = {f["path"] for f in project["files"] if f["path"] == target or f["path"].startswith(target + "/")} if target != "." else \
-            {f["path"] for f in project["files"] if "/" not in f["path"]}
+        start = (
+            {f["path"] for f in project["files"] if f["path"] == target or f["path"].startswith(target + "/")}
+            if target != "."
+            else {f["path"] for f in project["files"] if "/" not in f["path"]}
+        )
         if not start:
             raise NotFound("Module not found.")
     elif target_type == "endpoint":
@@ -159,18 +210,27 @@ def impact(project: dict, target_type: str, target: str, max_depth: int = 4) -> 
 
     impacted = start | set(dependents)
     stems = {Path(p).stem.lower().removeprefix("test_") for p in start}
-    related_tests = sorted({p for p, d in dependents.items() if d["test"]} |
-                           {p for p in files if is_test(p) and any(s and s in Path(p).stem.lower() for s in stems)})
+    tests = {p for p, d in dependents.items() if d["test"]} | {p for p in start if is_test(p)}
+    if target_type in ("file", "symbol", "endpoint"):  # name matching is only meaningful for a single file
+        tests |= {p for p in files if is_test(p) and any(s and len(s) > 2 and s in Path(p).stem.lower() for s in stems)}
+    related_tests = sorted(tests)
     endpoints = [e for e in a["endpoints"] if e["file"] in impacted]
-    modules = sorted({e["module"] for e in endpoints} | {m["path"] for m in a["modules"] for p in impacted
-                                                         if p == m["path"] or p.startswith(m["path"] + "/")})
+    modules = sorted(
+        {e["module"] for e in endpoints}
+        | {m["path"] for m in a["modules"] for p in impacted if p == m["path"] or p.startswith(m["path"] + "/")}
+    )
     return {
         "target": {"type": target_type, "id": target, "label": label, "files": sorted(start)[:200]},
         "direct": sorted([d for d in dependents.values() if d["depth"] == 1 and not d["test"]], key=lambda d: d["path"]),
-        "indirect": sorted([d for d in dependents.values() if d["depth"] > 1 and not d["test"]], key=lambda d: (d["depth"], d["path"]))[:300],
-        "callers": callers, "endpoints": endpoints[:200], "tests": related_tests[:100], "modules": modules,
+        "indirect": sorted([d for d in dependents.values() if d["depth"] > 1 and not d["test"]], key=lambda d: (d["depth"], d["path"]))[
+            :300
+        ],
+        "callers": callers,
+        "endpoints": endpoints[:200],
+        "tests": related_tests[:100],
+        "modules": modules,
         "label": "Estimated impact from static imports (and Python calls). Dynamic loading, reflection, configuration "
-                 "and runtime wiring are not visible, so this is a starting point, not a guarantee.",
+        "and runtime wiring are not visible, so this is a starting point, not a guarantee.",
     }
 
 

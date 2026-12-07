@@ -1,4 +1,5 @@
 """Deterministic mock provider: lets RepoLens run fully offline. Callers check is_mock and use static generators."""
+
 from __future__ import annotations
 
 from .base_provider import BaseProvider, Generation, ProviderError

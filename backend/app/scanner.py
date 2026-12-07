@@ -1,4 +1,5 @@
 """Repository scanner: walks a local directory and extracts facts. No AI involved."""
+
 from __future__ import annotations
 
 import fnmatch
@@ -7,30 +8,84 @@ import os
 import re
 import tomllib
 from collections import Counter
-from datetime import datetime, timezone
 from pathlib import Path
 
 from . import analyzer
 from . import symbols as symbolmod
 from .config import SCHEMA_VERSION
-from .security import is_inside, is_link, is_sensitive
+from .security import is_inside, is_link, is_sensitive, scrub_url
 
 IGNORED_DIRS = {
-    "node_modules", "bin", "obj", ".git", "dist", "build", "venv", ".venv", "virtualenv",
-    "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", ".next", ".nuxt",
-    ".svelte-kit", ".turbo", ".parcel-cache", "coverage", ".gradle", ".idea", ".vs", "target",
-    "vendor", "bower_components", ".terraform",
+    "node_modules",
+    "bin",
+    "obj",
+    ".git",
+    "dist",
+    "build",
+    "venv",
+    ".venv",
+    "virtualenv",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".turbo",
+    ".parcel-cache",
+    "coverage",
+    ".gradle",
+    ".idea",
+    ".vs",
+    "target",
+    "vendor",
+    "bower_components",
+    ".terraform",
 }
 MAX_DEPTH = 25
 
 LANGUAGES = {
-    ".py": "Python", ".ts": "TypeScript", ".tsx": "TypeScript", ".js": "JavaScript", ".jsx": "JavaScript",
-    ".mjs": "JavaScript", ".cjs": "JavaScript", ".cs": "C#", ".java": "Java", ".kt": "Kotlin", ".go": "Go",
-    ".rs": "Rust", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift", ".c": "C", ".h": "C", ".cpp": "C++",
-    ".hpp": "C++", ".cc": "C++", ".scala": "Scala", ".dart": "Dart", ".vue": "Vue", ".svelte": "Svelte",
-    ".html": "HTML", ".css": "CSS", ".scss": "SCSS", ".less": "LESS", ".sql": "SQL", ".sh": "Shell",
-    ".ps1": "PowerShell", ".razor": "Razor", ".cshtml": "Razor", ".md": "Markdown", ".json": "JSON",
-    ".yml": "YAML", ".yaml": "YAML", ".toml": "TOML", ".xml": "XML",
+    ".py": "Python",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".js": "JavaScript",
+    ".jsx": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".cs": "C#",
+    ".java": "Java",
+    ".kt": "Kotlin",
+    ".go": "Go",
+    ".rs": "Rust",
+    ".rb": "Ruby",
+    ".php": "PHP",
+    ".swift": "Swift",
+    ".c": "C",
+    ".h": "C",
+    ".cpp": "C++",
+    ".hpp": "C++",
+    ".cc": "C++",
+    ".scala": "Scala",
+    ".dart": "Dart",
+    ".vue": "Vue",
+    ".svelte": "Svelte",
+    ".html": "HTML",
+    ".css": "CSS",
+    ".scss": "SCSS",
+    ".less": "LESS",
+    ".sql": "SQL",
+    ".sh": "Shell",
+    ".ps1": "PowerShell",
+    ".razor": "Razor",
+    ".cshtml": "Razor",
+    ".md": "Markdown",
+    ".json": "JSON",
+    ".yml": "YAML",
+    ".yaml": "YAML",
+    ".toml": "TOML",
+    ".xml": "XML",
 }
 NON_CODE = {"Markdown", "JSON", "YAML", "TOML", "XML"}
 
@@ -43,91 +98,167 @@ CONFIG_FILES = [  # (glob on file name, or on path when it contains "/", descrip
     ("angular.json", "Angular workspace configuration"),
     ("tailwind.config.*", "Tailwind CSS configuration"),
     ("postcss.config.*", "PostCSS configuration"),
-    ("eslint.config.*", "ESLint rules"), (".eslintrc*", "ESLint rules"),
+    ("eslint.config.*", "ESLint rules"),
+    (".eslintrc*", "ESLint rules"),
     (".prettierrc*", "Prettier formatting rules"),
-    ("jest.config.*", "Jest test configuration"), ("vitest.config.*", "Vitest test configuration"),
+    ("jest.config.*", "Jest test configuration"),
+    ("vitest.config.*", "Vitest test configuration"),
     ("requirements*.txt", "Python dependencies (pip)"),
     ("pyproject.toml", "Python project metadata, dependencies and tool settings"),
-    ("setup.py", "Python package setup script"), ("setup.cfg", "Python package configuration"),
-    ("pipfile", "Python dependencies (Pipenv)"), ("pytest.ini", "pytest configuration"),
-    ("tox.ini", "tox test environments"), ("alembic.ini", "Alembic database migration configuration"),
-    ("*.sln", ".NET solution"), ("*.csproj", ".NET project: target framework and NuGet packages"),
+    ("setup.py", "Python package setup script"),
+    ("setup.cfg", "Python package configuration"),
+    ("pipfile", "Python dependencies (Pipenv)"),
+    ("pytest.ini", "pytest configuration"),
+    ("tox.ini", "tox test environments"),
+    ("alembic.ini", "Alembic database migration configuration"),
+    ("*.sln", ".NET solution"),
+    ("*.csproj", ".NET project: target framework and NuGet packages"),
     ("appsettings*.json", "ASP.NET Core application settings"),
     ("launchsettings.json", ".NET launch profiles (URLs, environment)"),
-    ("web.config", "IIS / ASP.NET configuration"), ("global.json", ".NET SDK version pin"),
+    ("web.config", "IIS / ASP.NET configuration"),
+    ("global.json", ".NET SDK version pin"),
     ("nuget.config", "NuGet package sources"),
-    ("pom.xml", "Maven build and dependencies"), ("build.gradle*", "Gradle build script"),
-    ("settings.gradle*", "Gradle settings"), ("application*.properties", "Spring application properties"),
+    ("pom.xml", "Maven build and dependencies"),
+    ("build.gradle*", "Gradle build script"),
+    ("settings.gradle*", "Gradle settings"),
+    ("application*.properties", "Spring application properties"),
     ("application*.yml", "Spring application configuration"),
     ("go.mod", "Go module definition and dependencies"),
-    ("cargo.toml", "Rust crate manifest"), ("gemfile", "Ruby dependencies (Bundler)"),
+    ("cargo.toml", "Rust crate manifest"),
+    ("gemfile", "Ruby dependencies (Bundler)"),
     ("composer.json", "PHP dependencies (Composer)"),
     ("dockerfile*", "Docker image build instructions"),
     ("docker-compose*.y*ml", "Docker Compose multi-container setup"),
     ("compose.y*ml", "Docker Compose multi-container setup"),
-    ("makefile", "Make build/automation targets"), ("justfile", "just task runner recipes"),
+    ("makefile", "Make build/automation targets"),
+    ("justfile", "just task runner recipes"),
     ("procfile", "Process definitions (Heroku-style)"),
-    (".env.example", "Example environment variables"), (".env.sample", "Example environment variables"),
+    (".env.example", "Example environment variables"),
+    (".env.sample", "Example environment variables"),
     (".env.template", "Example environment variables"),
     (".env*", "Local environment variables (contents never read by RepoLens)"),
-    (".gitignore", "Files excluded from git"), (".editorconfig", "Editor formatting conventions"),
-    (".github/workflows/*", "GitHub Actions CI/CD workflow"), (".gitlab-ci.yml", "GitLab CI pipeline"),
-    ("azure-pipelines.yml", "Azure DevOps pipeline"), ("jenkinsfile", "Jenkins pipeline"),
-    ("vercel.json", "Vercel deployment configuration"), ("netlify.toml", "Netlify deployment configuration"),
-    ("serverless.yml", "Serverless Framework configuration"), (".goreleaser.y*ml", "GoReleaser configuration"),
+    (".gitignore", "Files excluded from git"),
+    (".editorconfig", "Editor formatting conventions"),
+    (".github/workflows/*", "GitHub Actions CI/CD workflow"),
+    (".gitlab-ci.yml", "GitLab CI pipeline"),
+    ("azure-pipelines.yml", "Azure DevOps pipeline"),
+    ("jenkinsfile", "Jenkins pipeline"),
+    ("vercel.json", "Vercel deployment configuration"),
+    ("netlify.toml", "Netlify deployment configuration"),
+    ("serverless.yml", "Serverless Framework configuration"),
+    (".goreleaser.y*ml", "GoReleaser configuration"),
 ]
 
 # dependency name -> (display name, category); matched against manifest dependencies
 FRAMEWORKS = {
     "node": {
-        "react": ("React", "frontend"), "next": ("Next.js", "frontend"), "vue": ("Vue", "frontend"),
-        "nuxt": ("Nuxt", "frontend"), "@angular/core": ("Angular", "frontend"), "svelte": ("Svelte", "frontend"),
-        "@sveltejs/kit": ("SvelteKit", "frontend"), "solid-js": ("SolidJS", "frontend"), "preact": ("Preact", "frontend"),
-        "react-router-dom": ("React Router", "frontend"), "react-router": ("React Router", "frontend"),
-        "@tanstack/react-query": ("TanStack Query", "frontend"), "@reduxjs/toolkit": ("Redux Toolkit", "frontend"),
+        "react": ("React", "frontend"),
+        "next": ("Next.js", "frontend"),
+        "vue": ("Vue", "frontend"),
+        "nuxt": ("Nuxt", "frontend"),
+        "@angular/core": ("Angular", "frontend"),
+        "svelte": ("Svelte", "frontend"),
+        "@sveltejs/kit": ("SvelteKit", "frontend"),
+        "solid-js": ("SolidJS", "frontend"),
+        "preact": ("Preact", "frontend"),
+        "react-router-dom": ("React Router", "frontend"),
+        "react-router": ("React Router", "frontend"),
+        "@tanstack/react-query": ("TanStack Query", "frontend"),
+        "@reduxjs/toolkit": ("Redux Toolkit", "frontend"),
         "tailwindcss": ("Tailwind CSS", "frontend"),
-        "express": ("Express", "backend"), "@nestjs/core": ("NestJS", "backend"), "fastify": ("Fastify", "backend"),
-        "koa": ("Koa", "backend"), "hono": ("Hono", "backend"), "graphql": ("GraphQL", "backend"),
+        "express": ("Express", "backend"),
+        "@nestjs/core": ("NestJS", "backend"),
+        "fastify": ("Fastify", "backend"),
+        "koa": ("Koa", "backend"),
+        "hono": ("Hono", "backend"),
+        "graphql": ("GraphQL", "backend"),
         "socket.io": ("Socket.IO", "backend"),
-        "electron": ("Electron", "desktop"), "react-native": ("React Native", "mobile"),
-        "vite": ("Vite", "build"), "webpack": ("Webpack", "build"), "typescript": ("TypeScript", "build"),
-        "jest": ("Jest", "testing"), "vitest": ("Vitest", "testing"), "@playwright/test": ("Playwright", "testing"),
+        "electron": ("Electron", "desktop"),
+        "react-native": ("React Native", "mobile"),
+        "vite": ("Vite", "build"),
+        "webpack": ("Webpack", "build"),
+        "typescript": ("TypeScript", "build"),
+        "jest": ("Jest", "testing"),
+        "vitest": ("Vitest", "testing"),
+        "@playwright/test": ("Playwright", "testing"),
         "cypress": ("Cypress", "testing"),
-        "prisma": ("Prisma", "database"), "@prisma/client": ("Prisma", "database"), "mongoose": ("Mongoose", "database"),
-        "typeorm": ("TypeORM", "database"), "sequelize": ("Sequelize", "database"), "pg": ("node-postgres", "database"),
+        "prisma": ("Prisma", "database"),
+        "@prisma/client": ("Prisma", "database"),
+        "mongoose": ("Mongoose", "database"),
+        "typeorm": ("TypeORM", "database"),
+        "sequelize": ("Sequelize", "database"),
+        "pg": ("node-postgres", "database"),
     },
     "python": {
-        "fastapi": ("FastAPI", "backend"), "flask": ("Flask", "backend"), "django": ("Django", "backend"),
-        "starlette": ("Starlette", "backend"), "uvicorn": ("Uvicorn", "backend"), "celery": ("Celery", "backend"),
-        "sqlalchemy": ("SQLAlchemy", "database"), "alembic": ("Alembic", "database"), "pymongo": ("PyMongo", "database"),
-        "psycopg2": ("psycopg2", "database"), "psycopg": ("psycopg", "database"), "redis": ("Redis client", "database"),
-        "pydantic": ("Pydantic", "other"), "pytest": ("pytest", "testing"), "streamlit": ("Streamlit", "frontend"),
-        "textual": ("Textual", "cli"), "click": ("Click", "cli"), "typer": ("Typer", "cli"), "rich": ("Rich", "cli"),
-        "anthropic": ("Anthropic SDK", "ai"), "openai": ("OpenAI SDK", "ai"), "langchain": ("LangChain", "ai"),
-        "pandas": ("pandas", "data"), "numpy": ("NumPy", "data"), "torch": ("PyTorch", "ml"),
-        "requests": ("Requests", "other"), "httpx": ("HTTPX", "other"), "boto3": ("AWS SDK (boto3)", "cloud"),
+        "fastapi": ("FastAPI", "backend"),
+        "flask": ("Flask", "backend"),
+        "django": ("Django", "backend"),
+        "starlette": ("Starlette", "backend"),
+        "uvicorn": ("Uvicorn", "backend"),
+        "celery": ("Celery", "backend"),
+        "sqlalchemy": ("SQLAlchemy", "database"),
+        "alembic": ("Alembic", "database"),
+        "pymongo": ("PyMongo", "database"),
+        "psycopg2": ("psycopg2", "database"),
+        "psycopg": ("psycopg", "database"),
+        "redis": ("Redis client", "database"),
+        "pydantic": ("Pydantic", "other"),
+        "pytest": ("pytest", "testing"),
+        "streamlit": ("Streamlit", "frontend"),
+        "textual": ("Textual", "cli"),
+        "click": ("Click", "cli"),
+        "typer": ("Typer", "cli"),
+        "rich": ("Rich", "cli"),
+        "anthropic": ("Anthropic SDK", "ai"),
+        "openai": ("OpenAI SDK", "ai"),
+        "langchain": ("LangChain", "ai"),
+        "pandas": ("pandas", "data"),
+        "numpy": ("NumPy", "data"),
+        "torch": ("PyTorch", "ml"),
+        "requests": ("Requests", "other"),
+        "httpx": ("HTTPX", "other"),
+        "boto3": ("AWS SDK (boto3)", "cloud"),
     },
     "go": {
-        "github.com/gin-gonic/gin": ("Gin", "backend"), "github.com/labstack/echo": ("Echo", "backend"),
-        "github.com/go-chi/chi": ("Chi", "backend"), "github.com/gofiber/fiber": ("Fiber", "backend"),
-        "github.com/gorilla/mux": ("Gorilla Mux", "backend"), "google.golang.org/grpc": ("gRPC", "backend"),
-        "github.com/spf13/cobra": ("Cobra", "cli"), "github.com/urfave/cli": ("urfave/cli", "cli"),
-        "github.com/charmbracelet/bubbletea": ("Bubble Tea", "cli"), "gorm.io/gorm": ("GORM", "database"),
-        "github.com/jackc/pgx": ("pgx (PostgreSQL)", "database"), "github.com/mattn/go-sqlite3": ("go-sqlite3", "database"),
+        "github.com/gin-gonic/gin": ("Gin", "backend"),
+        "github.com/labstack/echo": ("Echo", "backend"),
+        "github.com/go-chi/chi": ("Chi", "backend"),
+        "github.com/gofiber/fiber": ("Fiber", "backend"),
+        "github.com/gorilla/mux": ("Gorilla Mux", "backend"),
+        "google.golang.org/grpc": ("gRPC", "backend"),
+        "github.com/spf13/cobra": ("Cobra", "cli"),
+        "github.com/urfave/cli": ("urfave/cli", "cli"),
+        "github.com/charmbracelet/bubbletea": ("Bubble Tea", "cli"),
+        "gorm.io/gorm": ("GORM", "database"),
+        "github.com/jackc/pgx": ("pgx (PostgreSQL)", "database"),
+        "github.com/mattn/go-sqlite3": ("go-sqlite3", "database"),
     },
     "dotnet": {
-        "microsoft.entityframeworkcore": ("Entity Framework Core", "database"), "dapper": ("Dapper", "database"),
-        "swashbuckle.aspnetcore": ("Swagger (Swashbuckle)", "backend"), "mediatr": ("MediatR", "backend"),
-        "xunit": ("xUnit", "testing"), "nunit": ("NUnit", "testing"), "mstest.testframework": ("MSTest", "testing"),
+        "microsoft.entityframeworkcore": ("Entity Framework Core", "database"),
+        "dapper": ("Dapper", "database"),
+        "swashbuckle.aspnetcore": ("Swagger (Swashbuckle)", "backend"),
+        "mediatr": ("MediatR", "backend"),
+        "xunit": ("xUnit", "testing"),
+        "nunit": ("NUnit", "testing"),
+        "mstest.testframework": ("MSTest", "testing"),
     },
     "java": {
-        "spring-boot-starter-web": ("Spring Boot (Web)", "backend"), "spring-boot-starter-data-jpa": ("Spring Data JPA", "database"),
-        "spring-boot-starter": ("Spring Boot", "backend"), "quarkus": ("Quarkus", "backend"), "micronaut": ("Micronaut", "backend"),
-        "hibernate-core": ("Hibernate", "database"), "junit": ("JUnit", "testing"),
+        "spring-boot-starter-web": ("Spring Boot (Web)", "backend"),
+        "spring-boot-starter-data-jpa": ("Spring Data JPA", "database"),
+        "spring-boot-starter": ("Spring Boot", "backend"),
+        "quarkus": ("Quarkus", "backend"),
+        "micronaut": ("Micronaut", "backend"),
+        "hibernate-core": ("Hibernate", "database"),
+        "junit": ("JUnit", "testing"),
     },
     "rust": {
-        "actix-web": ("Actix Web", "backend"), "axum": ("Axum", "backend"), "rocket": ("Rocket", "backend"),
-        "tokio": ("Tokio", "other"), "clap": ("clap", "cli"), "diesel": ("Diesel", "database"), "sqlx": ("SQLx", "database"),
+        "actix-web": ("Actix Web", "backend"),
+        "axum": ("Axum", "backend"),
+        "rocket": ("Rocket", "backend"),
+        "tokio": ("Tokio", "other"),
+        "clap": ("clap", "cli"),
+        "diesel": ("Diesel", "database"),
+        "sqlx": ("SQLx", "database"),
         "tauri": ("Tauri", "desktop"),
     },
     "ruby": {"rails": ("Ruby on Rails", "backend"), "sinatra": ("Sinatra", "backend")},
@@ -178,21 +309,38 @@ CONTROLLER_MARKERS = [  # content evidence that a file defines HTTP handlers, ev
 SERVICE_MARKERS = [(r"@Service\b|@Injectable\(", "service annotation")]
 REPOSITORY_MARKERS = [(r"@Repository\b|extends\s+(?:Jpa|Crud)Repository|\bRepository<|getRepository\(", "repository pattern")]
 MODEL_MARKERS = [
-    (r"class\s+\w+\((?:\w+\.)?BaseModel\)", "Pydantic model"), (r"class\s+\w+\((?:\w+\.)?Model\)", "ORM model class"),
-    (r"@Entity\b|\[Table\(", "ORM entity annotation"), (r"new\s+(?:mongoose\.)?Schema\(", "Mongoose schema"),
+    (r"class\s+\w+\((?:\w+\.)?BaseModel\)", "Pydantic model"),
+    (r"class\s+\w+\((?:\w+\.)?Model\)", "ORM model class"),
+    (r"@Entity\b|\[Table\(", "ORM entity annotation"),
+    (r"new\s+(?:mongoose\.)?Schema\(", "Mongoose schema"),
     (r"declarative_base\(|DeclarativeBase\b|Mapped\[", "SQLAlchemy model"),
 ]
 DB_IMPORTS = [  # matched against import lines only, to avoid false hits in comments/strings
-    (r"\bsqlalchemy\b", "SQLAlchemy"), (r"\bpsycopg2?\b|\basyncpg\b", "PostgreSQL"), (r"\bpymongo\b|\bmotor\b", "MongoDB"),
-    (r"\bsqlite3\b|better-sqlite3|go-sqlite3|modernc\.org/sqlite", "SQLite"), (r"\bredis\b", "Redis"),
-    (r"\bmongoose\b|go\.mongodb\.org", "MongoDB"), (r"@prisma/client", "Prisma"), (r"\btypeorm\b", "TypeORM"),
-    (r"\bsequelize\b", "Sequelize"), (r"[\"']pg[\"']|jackc/pgx|lib/pq", "PostgreSQL"), (r"[\"']mysql2?[\"']|go-sql-driver/mysql|\bpymysql\b", "MySQL"),
-    (r"\bknex\b", "Knex"), (r"Microsoft\.EntityFrameworkCore", "Entity Framework Core"), (r"System\.Data\.SqlClient|Microsoft\.Data\.SqlClient", "SQL Server"),
-    (r"\bDapper\b", "Dapper"), (r"gorm\.io/gorm", "GORM"), (r"\"database/sql\"", "database/sql"),
-    (r"javax\.persistence|jakarta\.persistence|springframework\.data", "JPA"), (r"\bjava\.sql\b", "JDBC"), (r"django\.db", "Django ORM"),
+    (r"\bsqlalchemy\b", "SQLAlchemy"),
+    (r"\bpsycopg2?\b|\basyncpg\b", "PostgreSQL"),
+    (r"\bpymongo\b|\bmotor\b", "MongoDB"),
+    (r"\bsqlite3\b|better-sqlite3|go-sqlite3|modernc\.org/sqlite", "SQLite"),
+    (r"\bredis\b", "Redis"),
+    (r"\bmongoose\b|go\.mongodb\.org", "MongoDB"),
+    (r"@prisma/client", "Prisma"),
+    (r"\btypeorm\b", "TypeORM"),
+    (r"\bsequelize\b", "Sequelize"),
+    (r"[\"']pg[\"']|jackc/pgx|lib/pq", "PostgreSQL"),
+    (r"[\"']mysql2?[\"']|go-sql-driver/mysql|\bpymysql\b", "MySQL"),
+    (r"\bknex\b", "Knex"),
+    (r"Microsoft\.EntityFrameworkCore", "Entity Framework Core"),
+    (r"System\.Data\.SqlClient|Microsoft\.Data\.SqlClient", "SQL Server"),
+    (r"\bDapper\b", "Dapper"),
+    (r"gorm\.io/gorm", "GORM"),
+    (r"\"database/sql\"", "database/sql"),
+    (r"javax\.persistence|jakarta\.persistence|springframework\.data", "JPA"),
+    (r"\bjava\.sql\b", "JDBC"),
+    (r"django\.db", "Django ORM"),
 ]
 IMPORT_LINE = re.compile(r"^\s*(?:import\s|from\s+\S+\s+import\s|using\s+[\w.]+\s*;|#include|.*\brequire\(|.*\bfrom\s+[\"'])", re.M)
-HTTP_CLIENT = re.compile(r"""\b(?:fetch|axios(?:\.\w+)?|\$http\.\w+|ky(?:\.\w+)?|request)\(\s*[`'"]([^`'"]+)[`'"]|[`'"](/api(?:/[^`'"\s]*)?)[`'"]""")
+HTTP_CLIENT = re.compile(
+    r"""\b(?:fetch|axios(?:\.\w+)?|\$http\.\w+|ky(?:\.\w+)?|request)\(\s*[`'"]([^`'"]+)[`'"]|[`'"](/api(?:/[^`'"\s]*)?)[`'"]"""
+)
 UI_EXT = {".vue", ".svelte", ".razor", ".cshtml"}
 JSX = re.compile(r"<[A-Z][\w.]*[\s/>]|<(?:div|span|main|section|button|form|ul|header|nav)\b|<>")
 TEST_NAME = re.compile(r"(^test_.*\.py$|_test\.(py|go)$|\.(test|spec)\.[jt]sx?$|Tests?\.cs$|Test\.java$)")
@@ -242,7 +390,9 @@ def detect_file(rel: str, lang: str | None, text: str) -> dict:
         add("entrypoint", "confirmed", "has if __name__ == '__main__'")
     elif lang == "Go" and re.search(r"^package main\b", text, re.M) and "func main()" in text:
         add("entrypoint", "confirmed", "package main with func main()")
-    elif re.search(r"static\s+(?:async\s+)?\w*\s*void\s+Main\(|WebApplication\.CreateBuilder|@SpringBootApplication|public static void main\(", text):
+    elif re.search(
+        r"static\s+(?:async\s+)?\w*\s*void\s+Main\(|WebApplication\.CreateBuilder|@SpringBootApplication|public static void main\(", text
+    ):
         add("entrypoint", "confirmed", "program entry point")
     elif lang in ("TypeScript", "JavaScript") and re.search(r"\bcreateRoot\(|ReactDOM\.render\(|createApp\(|\.listen\(\s*\w*", text):
         add("entrypoint", "confirmed", "mounts the UI or starts a server")
@@ -290,7 +440,9 @@ def detect_file(rel: str, lang: str | None, text: str) -> dict:
         hit = next((desc for p, desc in markers if re.search(p, text)), None)
         if hit:
             add(role, "confirmed", hit)
-        elif any(w in re.split(r"[^a-z]", lowered) or w in parts for w in words) or any(lowered.startswith(w) or re.search(w + r"\.\w+$", lowered) for w in words if len(w) > 4):
+        elif any(w in re.split(r"[^a-z]", lowered) or w in parts for w in words) or any(
+            lowered.startswith(w) or re.search(w + r"\.\w+$", lowered) for w in words if len(w) > 4
+        ):
             add(role, "inferred", f"file or folder named like a {role}")
 
     # database integrations (from import lines)
@@ -304,6 +456,7 @@ def detect_file(rel: str, lang: str | None, text: str) -> dict:
         out["db"].append("Entity Framework Core")
     if out["db"]:
         add("database", "confirmed", "imports " + ", ".join(out["db"]))
+        out["sql"] = sql_tables(text)
 
     # frontend
     if ext in UI_EXT or (ext in (".tsx", ".jsx") and JSX.search(text)):
@@ -312,22 +465,50 @@ def detect_file(rel: str, lang: str | None, text: str) -> dict:
         calls = sorted({(m.group(1) or m.group(2)) for m in HTTP_CLIENT.finditer(text)})
         calls = [c for c in calls if c.startswith("/") or c.startswith("http")]
         if calls:
-            out["http_calls"] = calls[:20]
+            out["http_calls"] = calls = [scrub_url(c) for c in calls[:20]]
             add("api-client", "confirmed", "calls HTTP endpoints: " + ", ".join(calls[:3]))
     return out
+
+
+SQL_STRING = re.compile(r"""(["'`])((?:(?!\1).){0,2000}?)\1""", re.S)
+SQL_TABLE = re.compile(
+    r"\b(?:(select)\b.*?\bfrom|(insert)\s+into|(update)|(delete)\s+from|(merge)\s+into)\s+[\[\"`]?([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)?)",
+    re.I | re.S,
+)
+
+
+def sql_tables(text: str) -> list[dict]:
+    """Tables named in SQL string literals of data-access files: [{table, op: read|write, line}] (inferred evidence)."""
+    found: dict[tuple, dict] = {}
+    for lit in SQL_STRING.finditer(text):
+        body = lit.group(2)
+        if not re.match(r"\s*(select|insert|update|delete|merge|with)\b", body, re.I):
+            continue
+        line = text.count("\n", 0, lit.start()) + 1
+        for m in SQL_TABLE.finditer(body):
+            op = "read" if m.group(1) else "write"
+            table = m.group(6).lower()
+            if table not in ("set", "values", "select", "dual"):
+                found.setdefault((table, op), {"table": table, "op": op, "line": line})
+    return list(found.values())[:50]
 
 
 def extract_imports(lang: str | None, text: str) -> list[str]:
     specs: list[str] = []
     if lang == "Python":
-        for m in re.finditer(r"^\s*from\s+(\.+[\w.]*|[\w.]+)\s+import\s+\(?([\w\s,*]+)", text, re.M):
-            mod, names = m.group(1), [n.strip().split(" ")[0] for n in m.group(2).split(",") if n.strip()]
+        # names run to the end of the line, or across lines only inside parentheses
+        for m in re.finditer(r"^[ \t]*from[ \t]+(\.+[\w.]*|[\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)", text, re.M):
+            mod = m.group(1)
+            names = [n.split()[0] for n in m.group(2).strip("()").replace("\\", " ").split(",") if n.split()]
             specs.append(mod)
             specs.extend(f"{mod}{'' if mod.endswith('.') else '.'}{n}" for n in names if n and n != "*")
         for m in re.finditer(r"^\s*import\s+([\w.]+(?:\s*,\s*[\w.]+)*)", text, re.M):
             specs.extend(s.strip() for s in m.group(1).split(","))
     elif lang in ("TypeScript", "JavaScript", "Vue", "Svelte"):
-        for m in re.finditer(r"""(?:\bimport|\bexport)\s+(?:[^'";]*?\sfrom\s+)?['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\)|\bimport\(\s*['"]([^'"]+)['"]\s*\)""", text):
+        for m in re.finditer(
+            r"""(?:\bimport|\bexport)\s+(?:[^'";]*?\sfrom\s+)?['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\)|\bimport\(\s*['"]([^'"]+)['"]\s*\)""",
+            text,
+        ):
             specs.append(m.group(1) or m.group(2) or m.group(3))
     elif lang == "Go":
         for m in re.finditer(r"^import\s+(?:\w+\s+)?\"([^\"]+)\"|^import\s*\(([^)]*)\)", text, re.M):
@@ -345,6 +526,7 @@ def extract_imports(lang: str | None, text: str) -> list[str]:
 
 # ---- manifests ---------------------------------------------------------------------------------
 
+
 def parse_manifest(rel: str, text: str) -> dict | None:
     """Returns {ecosystem, name, dependencies, dev_dependencies, scripts, meta} or None."""
     name = rel.rsplit("/", 1)[-1]
@@ -352,9 +534,14 @@ def parse_manifest(rel: str, text: str) -> dict | None:
     try:
         if low == "package.json":
             data = json.loads(text)
-            return {"ecosystem": "node", "name": data.get("name"), "dependencies": sorted(data.get("dependencies") or {}),
-                    "dev_dependencies": sorted(data.get("devDependencies") or {}), "scripts": data.get("scripts") or {},
-                    "meta": {k: data[k] for k in ("main", "bin", "type", "engines", "workspaces") if k in data}}
+            return {
+                "ecosystem": "node",
+                "name": data.get("name"),
+                "dependencies": sorted(data.get("dependencies") or {}),
+                "dev_dependencies": sorted(data.get("devDependencies") or {}),
+                "scripts": data.get("scripts") or {},
+                "meta": {k: data[k] for k in ("main", "bin", "type", "engines", "workspaces") if k in data},
+            }
         if low == "pyproject.toml":
             data = tomllib.loads(text)
             proj = data.get("project", {})
@@ -362,45 +549,96 @@ def parse_manifest(rel: str, text: str) -> dict | None:
             deps = [req_name(d) for d in proj.get("dependencies", [])] + [d for d in poetry.get("dependencies", {}) if d != "python"]
             dev = [req_name(d) for group in proj.get("optional-dependencies", {}).values() for d in group]
             scripts = proj.get("scripts", {}) or poetry.get("scripts", {})
-            return {"ecosystem": "python", "name": proj.get("name") or poetry.get("name"), "dependencies": sorted(set(deps)),
-                    "dev_dependencies": sorted(set(dev)), "scripts": scripts, "meta": {"requires-python": proj.get("requires-python")}}
+            return {
+                "ecosystem": "python",
+                "name": proj.get("name") or poetry.get("name"),
+                "dependencies": sorted(set(deps)),
+                "dev_dependencies": sorted(set(dev)),
+                "scripts": scripts,
+                "meta": {"requires-python": proj.get("requires-python")},
+            }
         if fnmatch.fnmatch(low, "requirements*.txt"):
             deps = [req_name(line) for line in text.splitlines() if line.strip() and not line.strip().startswith(("#", "-"))]
-            return {"ecosystem": "python", "name": None, "dependencies": [] if "dev" in low else sorted(set(deps)),
-                    "dev_dependencies": sorted(set(deps)) if "dev" in low else [], "scripts": {}, "meta": {}}
+            return {
+                "ecosystem": "python",
+                "name": None,
+                "dependencies": [] if "dev" in low else sorted(set(deps)),
+                "dev_dependencies": sorted(set(deps)) if "dev" in low else [],
+                "scripts": {},
+                "meta": {},
+            }
         if low in ("setup.py", "pipfile"):
             return {"ecosystem": "python", "name": None, "dependencies": [], "dev_dependencies": [], "scripts": {}, "meta": {}}
         if low == "go.mod":
             module = re.search(r"^module\s+(\S+)", text, re.M)
             deps = re.findall(r"^\s*(?:require\s+)?([\w.\-]+\.[\w.\-]+/[\w./\-]+)\s+v[\w.\-+]+", text, re.M)
             go = re.search(r"^go\s+(\S+)", text, re.M)
-            return {"ecosystem": "go", "name": module.group(1) if module else None, "dependencies": sorted(set(deps)),
-                    "dev_dependencies": [], "scripts": {}, "meta": {"go": go.group(1) if go else None}}
+            return {
+                "ecosystem": "go",
+                "name": module.group(1) if module else None,
+                "dependencies": sorted(set(deps)),
+                "dev_dependencies": [],
+                "scripts": {},
+                "meta": {"go": go.group(1) if go else None},
+            }
         if low.endswith(".csproj"):
             sdk = re.search(r"<Project\s+Sdk=\"([^\"]+)\"", text)
             tf = re.search(r"<TargetFrameworks?>([^<]+)<", text)
             deps = re.findall(r"<PackageReference\s+Include=\"([^\"]+)\"", text)
             refs = re.findall(r"<ProjectReference\s+Include=\"([^\"]+)\"", text)
-            return {"ecosystem": "dotnet", "name": name[:-7], "dependencies": sorted(deps), "dev_dependencies": [], "scripts": {},
-                    "meta": {"sdk": sdk.group(1) if sdk else None, "target_framework": tf.group(1) if tf else None,
-                             "project_references": [r.replace("\\", "/") for r in refs]}}
+            return {
+                "ecosystem": "dotnet",
+                "name": name[:-7],
+                "dependencies": sorted(deps),
+                "dev_dependencies": [],
+                "scripts": {},
+                "meta": {
+                    "sdk": sdk.group(1) if sdk else None,
+                    "target_framework": tf.group(1) if tf else None,
+                    "project_references": [r.replace("\\", "/") for r in refs],
+                },
+            }
         if low == "pom.xml" or low.startswith("build.gradle"):
             deps = re.findall(r"<artifactId>([^<]+)</artifactId>", text) + re.findall(r"[\"'][\w.\-]+:([\w.\-]+)(?::[^\"']*)?[\"']", text)
             return {"ecosystem": "java", "name": None, "dependencies": sorted(set(deps)), "dev_dependencies": [], "scripts": {}, "meta": {}}
         if low == "cargo.toml":
             data = tomllib.loads(text)
-            return {"ecosystem": "rust", "name": data.get("package", {}).get("name"), "dependencies": sorted(data.get("dependencies", {})),
-                    "dev_dependencies": sorted(data.get("dev-dependencies", {})), "scripts": {}, "meta": {}}
+            return {
+                "ecosystem": "rust",
+                "name": data.get("package", {}).get("name"),
+                "dependencies": sorted(data.get("dependencies", {})),
+                "dev_dependencies": sorted(data.get("dev-dependencies", {})),
+                "scripts": {},
+                "meta": {},
+            }
         if low == "gemfile":
-            return {"ecosystem": "ruby", "name": None, "dependencies": sorted(set(re.findall(r"^\s*gem\s+['\"]([^'\"]+)", text, re.M))),
-                    "dev_dependencies": [], "scripts": {}, "meta": {}}
+            return {
+                "ecosystem": "ruby",
+                "name": None,
+                "dependencies": sorted(set(re.findall(r"^\s*gem\s+['\"]([^'\"]+)", text, re.M))),
+                "dev_dependencies": [],
+                "scripts": {},
+                "meta": {},
+            }
         if low == "composer.json":
             data = json.loads(text)
-            return {"ecosystem": "php", "name": data.get("name"), "dependencies": sorted(data.get("require") or {}),
-                    "dev_dependencies": sorted(data.get("require-dev") or {}), "scripts": data.get("scripts") or {}, "meta": {}}
+            return {
+                "ecosystem": "php",
+                "name": data.get("name"),
+                "dependencies": sorted(data.get("require") or {}),
+                "dev_dependencies": sorted(data.get("require-dev") or {}),
+                "scripts": data.get("scripts") or {},
+                "meta": {},
+            }
     except (ValueError, tomllib.TOMLDecodeError, AttributeError, TypeError):
-        return {"ecosystem": "unknown", "name": None, "dependencies": [], "dev_dependencies": [], "scripts": {},
-                "meta": {"error": f"could not parse {name}"}}
+        return {
+            "ecosystem": "unknown",
+            "name": None,
+            "dependencies": [],
+            "dev_dependencies": [],
+            "scripts": {},
+            "meta": {"error": f"could not parse {name}"},
+        }
     return None
 
 
@@ -413,7 +651,9 @@ def frameworks_for(pkg: dict) -> list[dict]:
     found = {}
     for dep in pkg["dependencies"] + pkg["dev_dependencies"]:
         key = dep.lower()
-        hit = table.get(key) or next((v for k, v in table.items() if pkg["ecosystem"] in ("go", "dotnet", "java") and key.startswith(k)), None)
+        hit = table.get(key) or next(
+            (v for k, v in table.items() if pkg["ecosystem"] in ("go", "dotnet", "java") and key.startswith(k)), None
+        )
         if hit:
             found[hit[0]] = {"name": hit[0], "category": hit[1], "evidence": f"dependency '{dep}'"}
     sdk = (pkg["meta"].get("sdk") or "") if pkg["ecosystem"] == "dotnet" else ""
@@ -425,6 +665,7 @@ def frameworks_for(pkg: dict) -> list[dict]:
 
 
 # ---- main entry --------------------------------------------------------------------------------
+
 
 def scan(root_path: str, settings: dict, progress=None) -> dict:
     """Scan a validated root. progress(stage, percent, message) is called as work proceeds."""
@@ -539,10 +780,17 @@ def scan(root_path: str, settings: dict, progress=None) -> dict:
         "status": "partial" if (truncated or skip_reasons.get("unreadable")) else "completed",
         "warnings": warnings,
         "stats": {
-            "files": len(files), "directories": dir_count, "lines": sum(f["lines"] for f in files),
-            "code_files": len(code_files), "code_lines": sum(f["lines"] for f in code_files),
-            "size_bytes": sum(f["size"] for f in files), "skipped_dirs": dict(skipped), "skipped_files": dict(skip_reasons),
-            "truncated": truncated, "endpoints": len(analysis["endpoints"]), "modules": len(analysis["modules"]),
+            "files": len(files),
+            "directories": dir_count,
+            "lines": sum(f["lines"] for f in files),
+            "code_files": len(code_files),
+            "code_lines": sum(f["lines"] for f in code_files),
+            "size_bytes": sum(f["size"] for f in files),
+            "skipped_dirs": dict(skipped),
+            "skipped_files": dict(skip_reasons),
+            "truncated": truncated,
+            "endpoints": len(analysis["endpoints"]),
+            "modules": len(analysis["modules"]),
             "relationships": len(analysis["graph"]["relationships"]),
             "symbols": sum(len(f.get("symbols", [])) for f in files),
         },
@@ -561,8 +809,19 @@ def build_packages(manifests: list[tuple[str, dict]]) -> list[dict]:
     for rel, m in manifests:
         folder = rel.rsplit("/", 1)[0] if "/" in rel else "."
         key = (folder, m["ecosystem"])
-        pkg = merged.setdefault(key, {"path": folder, "ecosystem": m["ecosystem"], "manifests": [], "name": None,
-                                      "dependencies": [], "dev_dependencies": [], "scripts": {}, "meta": {}})
+        pkg = merged.setdefault(
+            key,
+            {
+                "path": folder,
+                "ecosystem": m["ecosystem"],
+                "manifests": [],
+                "name": None,
+                "dependencies": [],
+                "dev_dependencies": [],
+                "scripts": {},
+                "meta": {},
+            },
+        )
         pkg["manifests"].append(rel)
         pkg["name"] = pkg["name"] or m["name"]
         pkg["dependencies"] = sorted(set(pkg["dependencies"]) | set(m["dependencies"]))
@@ -573,9 +832,19 @@ def build_packages(manifests: list[tuple[str, dict]]) -> list[dict]:
     for pkg in merged.values():
         pkg["frameworks"] = frameworks_for(pkg)
         cats = {fw["category"] for fw in pkg["frameworks"]}
-        pkg["kind"] = ("fullstack" if {"frontend", "backend"} <= cats else "frontend" if "frontend" in cats
-                       else "backend" if "backend" in cats else "desktop" if "desktop" in cats
-                       else "cli" if "cli" in cats else "unknown")
+        pkg["kind"] = (
+            "fullstack"
+            if {"frontend", "backend"} <= cats
+            else "frontend"
+            if "frontend" in cats
+            else "backend"
+            if "backend" in cats
+            else "desktop"
+            if "desktop" in cats
+            else "cli"
+            if "cli" in cats
+            else "unknown"
+        )
         packages.append(pkg)
     return sorted(packages, key=lambda p: (p["path"].count("/"), p["path"]))
 
@@ -588,8 +857,10 @@ def language_stats(files: list[dict]) -> list[dict]:
             counts[f["language"]] += 1
             lines[f["language"]] += f["lines"]
     total = sum(lines.values()) or 1
-    return [{"name": lang, "files": counts[lang], "lines": lines[lang], "percent": round(100 * lines[lang] / total, 1)}
-            for lang in sorted(counts, key=lambda k: -lines[k])]
+    return [
+        {"name": lang, "files": counts[lang], "lines": lines[lang], "percent": round(100 * lines[lang] / total, 1)}
+        for lang in sorted(counts, key=lambda k: -lines[k])
+    ]
 
 
 def project_types(packages, frameworks, analysis, languages) -> list[str]:

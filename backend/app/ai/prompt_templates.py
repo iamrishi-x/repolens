@@ -2,17 +2,37 @@
 
 SECTIONS = [  # (key, heading, what the section must cover)
     ("overview", "Overview", "What the project is, who it is for, its main capabilities, and a short tech-stack summary."),
-    ("architecture", "Architecture", "How the modules fit together: layers, data flow, external systems and data stores. "
-     "Use the relationships in the facts; keep relationships marked inferred explicitly marked as inferred."),
+    (
+        "architecture",
+        "Architecture",
+        "How the modules fit together: layers, data flow, external systems and data stores. "
+        "Use the relationships in the facts; keep relationships marked inferred explicitly marked as inferred.",
+    ),
     ("modules", "Modules", "One ### subsection per module in the facts (skip tests/docs modules): purpose, key files, responsibilities."),
-    ("installation", "Installation", "Prerequisites (with versions where the manifests state them) and exact commands to install "
-     "dependencies. These commands are derived, not executed: say so once."),
-    ("development_setup", "Development setup", "How to run each part in development (scripts, dev servers, ports only when "
-     "they appear in the excerpts), how to run tests and linters, and which environment variables are needed (names only)."),
-    ("execution_flow", "Execution flow", "Numbered steps from entry point to output; for web apps, the request lifecycle "
-     "through the layers. This is a static reading of the code, not a runtime trace."),
-    ("api", "API documentation", "Markdown table(s) of the HTTP endpoints in the facts (method, path, handler, purpose), "
-     "grouped by module or file. Only endpoints from the facts. If there are none, say so in one sentence."),
+    (
+        "installation",
+        "Installation",
+        "Prerequisites (with versions where the manifests state them) and exact commands to install "
+        "dependencies. These commands are derived, not executed: say so once.",
+    ),
+    (
+        "development_setup",
+        "Development setup",
+        "How to run each part in development (scripts, dev servers, ports only when "
+        "they appear in the excerpts), how to run tests and linters, and which environment variables are needed (names only).",
+    ),
+    (
+        "execution_flow",
+        "Execution flow",
+        "Numbered steps from entry point to output; for web apps, the request lifecycle "
+        "through the layers. This is a static reading of the code, not a runtime trace.",
+    ),
+    (
+        "api",
+        "API documentation",
+        "Markdown table(s) of the HTTP endpoints in the facts (method, path, handler, purpose), "
+        "grouped by module or file. Only endpoints from the facts. If there are none, say so in one sentence.",
+    ),
     ("configuration", "Configuration", "The important configuration files and what they control; environment variables by name."),
 ]
 SECTION_KEYS = [k for k, _, _ in SECTIONS]

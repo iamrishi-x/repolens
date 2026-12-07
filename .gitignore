@@ -3,3 +3,8 @@ backend/data/
 __pycache__/
 frontend/node_modules/
 frontend/dist/
+chatgpt reference/
+generated/
+.env
+backend/.pytest_cache/
+.env

@@ -4,6 +4,7 @@ Every relationship carries a confidence: "confirmed" (an import statement or cal
 repo, a DB library import, a route declaration) or "inferred" (a heuristic, e.g. a frontend URL literal that
 matches a backend route prefix). Nothing is drawn without evidence. This is static analysis, not runtime tracing.
 """
+
 from __future__ import annotations
 
 import posixpath
@@ -16,14 +17,25 @@ TEST_DIRS = {"test", "tests", "__tests__", "spec", "e2e"}
 KEY_ROLES = ["entrypoint", "controller", "service", "repository", "model", "database", "api-client"]
 ROLE_PRIORITY = ["entrypoint", "controller", "repository", "service", "database", "model", "api-client", "ui-component"]
 ROLE_LABELS = {
-    "entrypoint": "Entry points", "controller": "Controllers / routes", "service": "Services",
-    "repository": "Repositories", "model": "Models / schemas", "database": "Database access",
-    "api-client": "API clients", "ui-component": "UI components",
+    "entrypoint": "Entry points",
+    "controller": "Controllers / routes",
+    "service": "Services",
+    "repository": "Repositories",
+    "model": "Models / schemas",
+    "database": "Database access",
+    "api-client": "API clients",
+    "ui-component": "UI components",
 }
-KIND_LABELS = {"frontend": "Frontend", "fullstack": "Full-stack", "backend": "Backend", "cli": "CLI / tooling",
-               "shared": "Shared / other", "tests": "Tests", "docs": "Docs"}
-JS_EXTS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte",
-           "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
+KIND_LABELS = {
+    "frontend": "Frontend",
+    "fullstack": "Full-stack",
+    "backend": "Backend",
+    "cli": "CLI / tooling",
+    "shared": "Shared / other",
+    "tests": "Tests",
+    "docs": "Docs",
+}
+JS_EXTS = ["", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", "/index.ts", "/index.tsx", "/index.js", "/index.jsx"]
 ORPHAN_LANGS = {"Python", "TypeScript", "JavaScript", "Java", "Kotlin"}
 NOT_ORPHAN = re.compile(r"(^|/)(__init__\.py|conftest\.py|setup\.py|manage\.py|[\w.-]+\.config\.[cm]?[jt]s|[\w.-]+\.d\.ts)$")
 MAX_DIAGRAM_EDGES = 80
@@ -49,8 +61,9 @@ def importance(f: dict) -> tuple[int, int]:
 
 # ---- modules -----------------------------------------------------------------------------------
 
+
 def pick_modules(files: list[dict]) -> list[str]:
-    tree: Counter = Counter()    # dir -> code files below it
+    tree: Counter = Counter()  # dir -> code files below it
     direct: Counter = Counter()  # dir -> code files directly in it
     for f in files:
         if is_code(f):
@@ -61,7 +74,7 @@ def pick_modules(files: list[dict]) -> list[str]:
 
     def children(d: str) -> list[str]:
         prefix = d + "/" if d else ""
-        return sorted(p for p in tree if p.startswith(prefix) and p != d and "/" not in p[len(prefix):])
+        return sorted(p for p in tree if p.startswith(prefix) and p != d and "/" not in p[len(prefix) :])
 
     base = ""
     for _ in range(3):  # descend through single wrapper folders such as src/
@@ -89,10 +102,12 @@ def make_module_of(mods: list[str]):
 
     def module_of(path: str) -> str:
         return next((m for m in ordered if path == m or path.startswith(m + "/")), ".")
+
     return module_of
 
 
 # ---- import and call resolution ----------------------------------------------------------------
+
 
 def resolve_python(spec: str, src_dir: str, index) -> str | None:
     if spec.startswith("."):
@@ -158,7 +173,7 @@ def resolve_imports(files, index, packages, module_of) -> dict[tuple[str, str], 
             elif lang == "Go":
                 for pkg_dir, mod_name in go_mods:
                     if spec == mod_name or spec.startswith(mod_name + "/"):
-                        sub = spec[len(mod_name):].lstrip("/")
+                        sub = spec[len(mod_name) :].lstrip("/")
                         d = posixpath.join(pkg_dir, sub) if pkg_dir != "." else sub
                         if d in go_dirs:
                             add(src, d, "confirmed")
@@ -201,12 +216,20 @@ def python_calls(files, index) -> list[dict]:
                 key = (src, c["caller"], target, sym)
                 if key not in seen:
                     seen.add(key)
-                    out.append({"from": f"{src}::{c['caller']}", "to": f"{target}::{sym}", "line": c["line"],
-                                "confidence": "confirmed", "method": "python-ast"})
+                    out.append(
+                        {
+                            "from": f"{src}::{c['caller']}",
+                            "to": f"{target}::{sym}",
+                            "line": c["line"],
+                            "confidence": "confirmed",
+                            "method": "python-ast",
+                        }
+                    )
     return out[:8000]
 
 
 # ---- graph algorithms --------------------------------------------------------------------------
+
 
 def strongly_connected(nodes, adj) -> list[list[str]]:
     """Tarjan's algorithm (iterative); returns components with more than one node (dependency cycles)."""
@@ -215,15 +238,19 @@ def strongly_connected(nodes, adj) -> list[list[str]]:
         if start in index_of:
             continue
         work = [(start, iter(adj.get(start, ())))]
-        index_of[start] = low[start] = counter[0]; counter[0] += 1
-        stack.append(start); on_stack.add(start)
+        index_of[start] = low[start] = counter[0]
+        counter[0] += 1
+        stack.append(start)
+        on_stack.add(start)
         while work:
             node, it = work[-1]
             nxt = next(it, None)
             if nxt is not None:
                 if nxt not in index_of:
-                    index_of[nxt] = low[nxt] = counter[0]; counter[0] += 1
-                    stack.append(nxt); on_stack.add(nxt)
+                    index_of[nxt] = low[nxt] = counter[0]
+                    counter[0] += 1
+                    stack.append(nxt)
+                    on_stack.add(nxt)
                     work.append((nxt, iter(adj.get(nxt, ()))))
                 elif nxt in on_stack:
                     low[node] = min(low[node], index_of[nxt])
@@ -234,7 +261,9 @@ def strongly_connected(nodes, adj) -> list[list[str]]:
                 if low[node] == index_of[node]:
                     comp = []
                     while True:
-                        w = stack.pop(); on_stack.discard(w); comp.append(w)
+                        w = stack.pop()
+                        on_stack.discard(w)
+                        comp.append(w)
                         if w == node:
                             break
                     if len(comp) > 1:
@@ -243,6 +272,7 @@ def strongly_connected(nodes, adj) -> list[list[str]]:
 
 
 # ---- main --------------------------------------------------------------------------------------
+
 
 def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> dict:
     index = {f["path"]: f for f in files}
@@ -263,11 +293,19 @@ def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> d
     endpoints = []
     for f in files:
         for e in f.get("endpoints", []):
-            endpoints.append({**e, "file": f["path"], "module": module_of(f["path"]),
-                              "id": f"endpoint:{e['method']} {e['path']}@{f['path']}:{e['line']}"})
+            endpoints.append(
+                {
+                    **e,
+                    "file": f["path"],
+                    "module": module_of(f["path"]),
+                    "id": f"endpoint:{e['method']} {e['path']}@{f['path']}:{e['line']}",
+                }
+            )
     components = [
         {"role": r["role"], "path": f["path"], "module": module_of(f["path"]), "confidence": r["confidence"], "evidence": r["evidence"]}
-        for f in files for r in f.get("roles", []) if r["role"] in KEY_ROLES
+        for f in files
+        for r in f.get("roles", [])
+        if r["role"] in KEY_ROLES
     ]
 
     modules = []
@@ -281,17 +319,26 @@ def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> d
         for f in code:
             langs[f["language"]] += f["lines"]
         kind, conf, evidence = classify(path, mfiles, packages, roles)
-        modules.append({
-            "id": f"m{i}", "path": path, "name": "(root files)" if path == "." else path,
-            "files": len(mfiles), "code_files": len(code), "lines": sum(f["lines"] for f in code),
-            "symbols": sum(len(f.get("symbols", [])) for f in code),
-            "test_files": sum(1 for f in mfiles if is_test(f)),
-            "languages": [lang for lang, _ in langs.most_common(3)], "roles": dict(roles),
-            "kind": kind, "kind_confidence": conf, "kind_evidence": evidence,
-            "endpoints": sum(1 for e in endpoints if e["module"] == path),
-            "databases": sorted({t for f in mfiles for t in f.get("db", [])}),
-            "key_files": [f["path"] for f in sorted(code, key=importance)[:8]],
-        })
+        modules.append(
+            {
+                "id": f"m{i}",
+                "path": path,
+                "name": "(root files)" if path == "." else path,
+                "files": len(mfiles),
+                "code_files": len(code),
+                "lines": sum(f["lines"] for f in code),
+                "symbols": sum(len(f.get("symbols", [])) for f in code),
+                "test_files": sum(1 for f in mfiles if is_test(f)),
+                "languages": [lang for lang, _ in langs.most_common(3)],
+                "roles": dict(roles),
+                "kind": kind,
+                "kind_confidence": conf,
+                "kind_evidence": evidence,
+                "endpoints": sum(1 for e in endpoints if e["module"] == path),
+                "databases": sorted({t for f in mfiles for t in f.get("db", [])}),
+                "key_files": [f["path"] for f in sorted(code, key=importance)[:8]],
+            }
+        )
     mod_by_path = {m["path"]: m for m in modules}
 
     # module -> module imports (production code only)
@@ -310,8 +357,10 @@ def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> d
             e["evidence"].append(f"{src} → {dst}")
     relationships = sorted(agg.values(), key=lambda e: -e["count"])
     if any(f["language"] == "C#" for f in files):
-        notes.append("C# dependencies are inferred from `using` directives that match namespaces declared in this "
-                     "repository; a using directive does not prove a type is actually used.")
+        notes.append(
+            "C# dependencies are inferred from `using` directives that match namespaces declared in this "
+            "repository; a using directive does not prove a type is actually used."
+        )
 
     # databases
     databases: dict[str, dict] = {}
@@ -324,8 +373,16 @@ def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> d
     for tech, d in databases.items():
         for m in sorted(d["modules"]):
             if m in mod_by_path:
-                relationships.append({"from": m, "to": f"db:{tech}", "type": "database", "count": len(d["files"]),
-                                      "confidence": "confirmed", "evidence": [f"{p} imports {tech}" for p in d["files"][:3]]})
+                relationships.append(
+                    {
+                        "from": m,
+                        "to": f"db:{tech}",
+                        "type": "database",
+                        "count": len(d["files"]),
+                        "confidence": "confirmed",
+                        "evidence": [f"{p} imports {tech}" for p in d["files"][:3]],
+                    }
+                )
     db_list = [{"tech": t, "files": d["files"][:50], "modules": sorted(d["modules"])} for t, d in databases.items()]
 
     # frontend -> backend over HTTP: inferred from URL literals matching route prefixes
@@ -343,8 +400,10 @@ def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> d
             seg = path.strip("/").split("/")[0]
             targets = [m for m, segs in route_prefixes.items() if m != a and seg in segs]
             for b in targets:
-                e = agg.setdefault((a, b, "http"), {"from": a, "to": b, "type": "http", "count": 0, "confidence": "inferred",
-                                                    "evidence": [], "label": f"/{seg}"})
+                e = agg.setdefault(
+                    (a, b, "http"),
+                    {"from": a, "to": b, "type": "http", "count": 0, "confidence": "inferred", "evidence": [], "label": f"/{seg}"},
+                )
                 if e["count"] == 0:
                     relationships.append(e)
                 e["count"] += 1
@@ -354,14 +413,20 @@ def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> d
             if not targets and not any(seg in segs for segs in route_prefixes.values()):
                 unmatched.add(url)
     if unmatched:
-        notes.append("HTTP calls with no matching route in this repository (external API, proxy, or a route RepoLens "
-                     "could not parse): " + ", ".join(sorted(unmatched)[:8]))
+        notes.append(
+            "HTTP calls with no matching route in this repository (external API, proxy, or a route RepoLens "
+            "could not parse): " + ", ".join(sorted(unmatched)[:8])
+        )
     if endpoints:
-        notes.append("Route paths are read literally from source. Prefixes applied in other files (e.g. "
-                     "include_router, app.use('/x', router), route groups) are not resolved, so some paths may be partial.")
+        notes.append(
+            "Route paths are read literally from source. Prefixes applied in other files (e.g. "
+            "include_router, app.use('/x', router), route groups) are not resolved, so some paths may be partial."
+        )
     if any(f.get("symbol_method") == "regex" for f in files):
-        notes.append("Symbols for non-Python languages come from regex patterns (labelled 'regex'); they can miss "
-                     "unusual declarations. Python symbols and calls come from the Python AST.")
+        notes.append(
+            "Symbols for non-Python languages come from regex patterns (labelled 'regex'); they can miss "
+            "unusual declarations. Python symbols and calls come from the Python AST."
+        )
 
     graph = build_graph(files, modules, module_of, file_edges, calls, endpoints, databases, relationships, http_file_edges)
     insights = build_insights(files, modules, module_of, file_edges, complete)
@@ -369,76 +434,207 @@ def analyze(files: list[dict], packages: list[dict], complete: bool = True) -> d
     if layers := layer_diagram(files, file_edges, index, any(r["type"] == "http" for r in relationships)):
         diagrams["layers"] = layers
     return {
-        "modules": modules, "components": components[:3000], "endpoints": endpoints[:2000], "databases": db_list,
-        "relationships": relationships, "entrypoints": [c for c in components if c["role"] == "entrypoint"][:100],
+        "modules": modules,
+        "components": components[:3000],
+        "endpoints": endpoints[:2000],
+        "databases": db_list,
+        "relationships": relationships,
+        "entrypoints": [c for c in components if c["role"] == "entrypoint"][:100],
         "file_imports": [{"from": s, "to": d, "confidence": c} for (s, d), c in file_edges.items()][:30000],
-        "calls": calls, "graph": graph, "insights": insights, "diagrams": diagrams, "notes": notes,
+        "calls": calls,
+        "graph": graph,
+        "insights": insights,
+        "diagrams": diagrams,
+        "notes": notes,
     }
 
 
 def entity_type(f: dict) -> str:
-    return {"controller": "controller", "service": "service", "repository": "repository", "database": "data_access",
-            "model": "model", "entrypoint": "entrypoint", "api-client": "api_client", "ui-component": "component"}.get(primary_role(f) or "", "file")
+    return {
+        "controller": "controller",
+        "service": "service",
+        "repository": "repository",
+        "database": "data_access",
+        "model": "model",
+        "entrypoint": "entrypoint",
+        "api-client": "api_client",
+        "ui-component": "component",
+    }.get(primary_role(f) or "", "file")
 
 
 def build_graph(files, modules, module_of, file_edges, calls, endpoints, databases, relationships, http_file_edges) -> dict:
     """Normalized entities/relationships (see chatgpt reference/examples/repository-analysis.schema.json)."""
     entities, rels = [], []
     for m in modules:
-        entities.append({"id": f"module:{m['path']}", "type": "module", "name": m["name"], "path": m["path"],
-                         "module": m["path"], "kind": m["kind"], "confidence": m["kind_confidence"], "evidence": [m["kind_evidence"]]})
+        entities.append(
+            {
+                "id": f"module:{m['path']}",
+                "type": "module",
+                "name": m["name"],
+                "path": m["path"],
+                "module": m["path"],
+                "kind": m["kind"],
+                "confidence": m["kind_confidence"],
+                "evidence": [m["kind_evidence"]],
+            }
+        )
     file_ids = set()
     for f in files:
         if not is_code(f) or is_test(f):
             continue
         role = next((r for r in f.get("roles", []) if r["role"] == primary_role(f)), None)
         file_ids.add(f["path"])
-        entities.append({"id": f"file:{f['path']}", "type": entity_type(f), "name": f["path"].rsplit("/", 1)[-1], "path": f["path"],
-                         "module": module_of(f["path"]), "line_start": 1, "line_end": f["lines"] or None,
-                         "confidence": role["confidence"] if role else "confirmed",
-                         "evidence": [role["evidence"]] if role else ["file present"], "language": f["language"]})
-        rels.append({"source": f"module:{module_of(f['path'])}", "target": f"file:{f['path']}", "type": "contains",
-                     "confidence": "confirmed", "evidence": ["directory structure"], "method": "filesystem"})
+        entities.append(
+            {
+                "id": f"file:{f['path']}",
+                "type": entity_type(f),
+                "name": f["path"].rsplit("/", 1)[-1],
+                "path": f["path"],
+                "module": module_of(f["path"]),
+                "line_start": 1,
+                "line_end": f["lines"] or None,
+                "confidence": role["confidence"] if role else "confirmed",
+                "evidence": [role["evidence"]] if role else ["file present"],
+                "language": f["language"],
+            }
+        )
+        rels.append(
+            {
+                "source": f"module:{module_of(f['path'])}",
+                "target": f"file:{f['path']}",
+                "type": "contains",
+                "confidence": "confirmed",
+                "evidence": ["directory structure"],
+                "method": "filesystem",
+            }
+        )
     for e in endpoints:
-        entities.append({"id": e["id"], "type": "endpoint", "name": f"{e['method']} {e['path']}", "path": e["file"],
-                         "module": e["module"], "line_start": e["line"], "line_end": e["line"], "confidence": "confirmed",
-                         "evidence": [f"{e['evidence']} at {e['file']}:{e['line']}"]})
+        entities.append(
+            {
+                "id": e["id"],
+                "type": "endpoint",
+                "name": f"{e['method']} {e['path']}",
+                "path": e["file"],
+                "module": e["module"],
+                "line_start": e["line"],
+                "line_end": e["line"],
+                "confidence": "confirmed",
+                "evidence": [f"{e['evidence']} at {e['file']}:{e['line']}"],
+            }
+        )
         if e["file"] in file_ids:
-            rels.append({"source": f"file:{e['file']}", "target": e["id"], "type": "exposes", "confidence": "confirmed",
-                         "evidence": [f"{e['file']}:{e['line']}"], "method": "route-pattern"})
+            rels.append(
+                {
+                    "source": f"file:{e['file']}",
+                    "target": e["id"],
+                    "type": "exposes",
+                    "confidence": "confirmed",
+                    "evidence": [f"{e['file']}:{e['line']}"],
+                    "method": "route-pattern",
+                }
+            )
     for tech, d in databases.items():
-        entities.append({"id": f"database:{tech}", "type": "database", "name": tech, "path": None, "module": None,
-                         "confidence": "confirmed", "evidence": [f"imported in {len(d['files'])} file(s)"]})
+        entities.append(
+            {
+                "id": f"database:{tech}",
+                "type": "database",
+                "name": tech,
+                "path": None,
+                "module": None,
+                "confidence": "confirmed",
+                "evidence": [f"imported in {len(d['files'])} file(s)"],
+            }
+        )
         for p in d["files"]:
             if p in file_ids:
-                rels.append({"source": f"file:{p}", "target": f"database:{tech}", "type": "depends_on", "confidence": "confirmed",
-                             "evidence": [f"{p} imports {tech} (read/write direction not determined)"], "method": "import"})
+                rels.append(
+                    {
+                        "source": f"file:{p}",
+                        "target": f"database:{tech}",
+                        "type": "depends_on",
+                        "confidence": "confirmed",
+                        "evidence": [f"{p} imports {tech} (read/write direction not determined)"],
+                        "method": "import",
+                    }
+                )
     for (src, dst), conf in file_edges.items():
         if src in file_ids and dst in file_ids:
-            rels.append({"source": f"file:{src}", "target": f"file:{dst}", "type": "imports", "confidence": conf,
-                         "evidence": [f"import in {src}"], "method": "import"})
+            rels.append(
+                {
+                    "source": f"file:{src}",
+                    "target": f"file:{dst}",
+                    "type": "imports",
+                    "confidence": conf,
+                    "evidence": [f"import in {src}"],
+                    "method": "import",
+                }
+            )
     call_pairs: dict[tuple, list] = defaultdict(list)
     for c in calls:
         a, b = c["from"].split("::")[0], c["to"].split("::")[0]
         if a != b and a in file_ids and b in file_ids:
             call_pairs[(a, b)].append(f"{c['from'].split('::')[1]} → {c['to'].split('::')[1]} ({a}:{c['line']})")
     for (a, b), ev in call_pairs.items():
-        rels.append({"source": f"file:{a}", "target": f"file:{b}", "type": "calls", "confidence": "confirmed",
-                     "evidence": ev[:5], "count": len(ev), "method": "python-ast"})
+        rels.append(
+            {
+                "source": f"file:{a}",
+                "target": f"file:{b}",
+                "type": "calls",
+                "confidence": "confirmed",
+                "evidence": ev[:5],
+                "count": len(ev),
+                "method": "python-ast",
+            }
+        )
     for r in relationships:
         if r["type"] == "imports":
-            rels.append({"source": f"module:{r['from']}", "target": f"module:{r['to']}", "type": "depends_on", "count": r["count"],
-                         "confidence": r["confidence"], "evidence": r["evidence"], "method": "import"})
+            rels.append(
+                {
+                    "source": f"module:{r['from']}",
+                    "target": f"module:{r['to']}",
+                    "type": "depends_on",
+                    "count": r["count"],
+                    "confidence": r["confidence"],
+                    "evidence": r["evidence"],
+                    "method": "import",
+                }
+            )
         elif r["type"] == "http":
-            rels.append({"source": f"module:{r['from']}", "target": f"module:{r['to']}", "type": "calls", "count": r["count"],
-                         "confidence": "inferred", "evidence": r["evidence"], "method": "url-literal-match"})
+            rels.append(
+                {
+                    "source": f"module:{r['from']}",
+                    "target": f"module:{r['to']}",
+                    "type": "calls",
+                    "count": r["count"],
+                    "confidence": "inferred",
+                    "evidence": r["evidence"],
+                    "method": "url-literal-match",
+                }
+            )
         elif r["type"] == "database":
-            rels.append({"source": f"module:{r['from']}", "target": f"database:{r['to'][3:]}", "type": "depends_on",
-                         "count": r["count"], "confidence": "confirmed", "evidence": r["evidence"], "method": "import"})
+            rels.append(
+                {
+                    "source": f"module:{r['from']}",
+                    "target": f"database:{r['to'][3:]}",
+                    "type": "depends_on",
+                    "count": r["count"],
+                    "confidence": "confirmed",
+                    "evidence": r["evidence"],
+                    "method": "import",
+                }
+            )
     for src, url, mod, seg in http_file_edges:
         if src in file_ids:
-            rels.append({"source": f"file:{src}", "target": f"module:{mod}", "type": "calls", "confidence": "inferred",
-                         "evidence": [f"calls '{url}', matches routes under '/{seg}'"], "method": "url-literal-match"})
+            rels.append(
+                {
+                    "source": f"file:{src}",
+                    "target": f"module:{mod}",
+                    "type": "calls",
+                    "confidence": "inferred",
+                    "evidence": [f"calls '{url}', matches routes under '/{seg}'"],
+                    "method": "url-literal-match",
+                }
+            )
     for i, r in enumerate(rels):
         r["id"] = f"r{i}"
     return {"entities": entities, "relationships": rels}
@@ -461,18 +657,30 @@ def build_insights(files, modules, module_of, file_edges, complete: bool) -> dic
     module_cycles = strongly_connected(sorted(madj), {k: sorted(v) for k, v in madj.items()})
     orphans = None
     if complete:
-        orphans = [f["path"] for f in files if is_code(f) and f["language"] in ORPHAN_LANGS and not is_test(f)
-                   and f["path"] not in touched_by_anything and not NOT_ORPHAN.search(f["path"])
-                   and not any(r["role"] in ("entrypoint",) for r in f.get("roles", []))][:200]
+        orphans = [
+            f["path"]
+            for f in files
+            if is_code(f)
+            and f["language"] in ORPHAN_LANGS
+            and not is_test(f)
+            and f["path"] not in touched_by_anything
+            and not NOT_ORPHAN.search(f["path"])
+            and not any(r["role"] in ("entrypoint",) for r in f.get("roles", []))
+        ][:200]
     hot = lambda c: [{"path": p, "count": n} for p, n in c.most_common(15)]
     return {
-        "fan_in": hot(fan_in), "fan_out": hot(fan_out),
+        "fan_in": hot(fan_in),
+        "fan_out": hot(fan_out),
         "largest_files": [{"path": f["path"], "lines": f["lines"]} for f in sorted(files, key=lambda f: -f["lines"]) if is_code(f)][:15],
-        "file_cycles": [c[:30] for c in file_cycles[:20]], "module_cycles": module_cycles[:10],
+        "file_cycles": [c[:30] for c in file_cycles[:20]],
+        "module_cycles": module_cycles[:10],
         "orphan_candidates": orphans,
-        "orphan_note": ("Files in Python/JS/TS/Java/Kotlin that no other file imports and that import nothing from the repo. "
-                        "They may still be loaded dynamically, by configuration, or by a framework.") if complete else
-                       "Not computed: the scan was incomplete, so missing importers could be outside the scanned set.",
+        "orphan_note": (
+            "Files in Python/JS/TS/Java/Kotlin that no other file imports and that import nothing from the repo. "
+            "They may still be loaded dynamically, by configuration, or by a framework."
+        )
+        if complete
+        else "Not computed: the scan was incomplete, so missing importers could be outside the scanned set.",
         "test_ratio": [{"module": m["path"], "code_files": m["code_files"], "test_files": m["test_files"]} for m in modules],
         "skipped_files": [{"path": f["path"], "reason": f["skipped"]} for f in files if f.get("skipped")][:300],
     }
@@ -484,8 +692,11 @@ def classify(path: str, mfiles: list[dict], packages: list[dict], roles: Counter
         return "tests", "confirmed", "test folder"
     if leaf in ("docs", "doc", "documentation"):
         return "docs", "confirmed", "documentation folder"
-    own = [p for p in packages if p["path"] != "." and path != "." and
-           (p["path"] == path or p["path"].startswith(path + "/") or path.startswith(p["path"] + "/"))]
+    own = [
+        p
+        for p in packages
+        if p["path"] != "." and path != "." and (p["path"] == path or p["path"].startswith(path + "/") or path.startswith(p["path"] + "/"))
+    ]
     fe = [p for p in own if p["kind"] in ("frontend", "fullstack")]
     be = [p for p in own if p["kind"] in ("backend", "fullstack")]
     fw = lambda ps, cat: ", ".join(sorted({f["name"] for p in ps for f in p["frameworks"] if f["category"] == cat}))
@@ -511,6 +722,7 @@ def classify(path: str, mfiles: list[dict], packages: list[dict], roles: Counter
 
 # ---- Mermaid -----------------------------------------------------------------------------------
 
+
 def esc(text: str) -> str:
     return str(text).replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;")
 
@@ -518,7 +730,7 @@ def esc(text: str) -> str:
 def architecture_diagram(modules: list[dict], relationships: list[dict], dbs: list[dict]) -> str:
     shown = [m for m in modules if m["code_files"] and m["kind"] not in ("tests", "docs")]
     ids = {m["path"]: m["id"] for m in shown}
-    lines = ["flowchart LR"]
+    lines = ["flowchart TB"]  # TB keeps unconnected modules side by side instead of one tall column
     for kind, label in KIND_LABELS.items():
         group = [m for m in shown if m["kind"] == kind]
         if not group:
@@ -542,9 +754,9 @@ def architecture_diagram(modules: list[dict], relationships: list[dict], dbs: li
         if not a or not b:
             continue
         if r["type"] == "imports":
-            label = f'imports ×{r["count"]}' if r["confidence"] == "confirmed" else f'uses ×{r["count"]} (inferred)'
+            label = f"imports ×{r['count']}" if r["confidence"] == "confirmed" else f"uses ×{r['count']} (inferred)"
         elif r["type"] == "http":
-            label = f'HTTP {r.get("label", "")} (inferred)'
+            label = f"HTTP {r.get('label', '')} (inferred)"
         else:
             label = "uses"
         arrow = "-->" if r["confidence"] == "confirmed" else "-.->"
@@ -567,7 +779,9 @@ def layer_diagram(files, file_edges, index, has_http: bool) -> str | None:
     if not edges:
         return None
     nid = lambda r: "L_" + r.replace("-", "_")
-    used = {r for pair in edges for r in pair} | ({"api-client", "controller"} if has_http and counts["api-client"] and counts["controller"] else set())
+    used = {r for pair in edges for r in pair} | (
+        {"api-client", "controller"} if has_http and counts["api-client"] and counts["controller"] else set()
+    )
     lines = ["flowchart TD"]
     for r in ROLE_PRIORITY:
         if r in used:
